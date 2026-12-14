@@ -5,7 +5,7 @@ import { useHub } from "./provider";
 import { Modal } from "./ui";
 import { BookCover } from "./book-cover";
 import { money } from "@/lib/rules";
-import { hubCall, publicUrl, uploadPublicImage } from "@/lib/live";
+import { hubCall, publicUrl, serverCall, uploadPublicImage } from "@/lib/live";
 import { PERMISSION_GROUPS, ROLE_LABEL } from "@/lib/preorder";
 import type { Announcement, Book, Campaign, Permission, Profile, Role } from "@/lib/types";
 
@@ -300,4 +300,66 @@ function PresetEditor({ role, perms, onClose, onSaved }: { role: string; perms: 
       <button className="button primary" disabled={busy}>Save preset</button>
     </form>
   </Modal>;
+}
+
+// ------------------------------------------------------------------ TELEGRAM (superadmin)
+type TgStatus = { configured: boolean; chat_id: string; topics: Record<string, number>; off: string[]; groupError: string;
+  group: { title: string; topics_enabled: boolean; bot: string; bot_admin: boolean; can_manage_topics: boolean } | null;
+  list: { kind: string; name: string; about: string }[] };
+export function TelegramTab() {
+  const h = useHub(); const { busy, error, run } = useBusy();
+  const [st, setSt] = useState<TgStatus | null>(null), [groups, setGroups] = useState<{ id: string; title: string; topics: boolean }[] | null>(null);
+  const [manual, setManual] = useState(""), [msg, setMsg] = useState("");
+  const load = () => run(async () => setSt(await serverCall<TgStatus>("/api/telegram")));
+  useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const post = (action: string, extra: object = {}) => serverCall<Record<string, unknown>>("/api/telegram", { body: { action, ...extra } });
+  if (!st) return <div className="panel">{error ? <p className="form-error">{error}</p> : "Loading Telegram status…"}</div>;
+  const g = st.group, ready = !!g && g.topics_enabled && g.bot_admin && g.can_manage_topics;
+  const created = st.list.filter(t => st.topics[t.kind]).length;
+  const ok = (b: boolean) => <b className={b ? "ok" : "warn"}>{b ? "✓" : "✗"}</b>;
+  return <div className="admin-form">
+    <div className="panel">
+      <h2>1. Bot</h2>
+      <p>{ok(st.configured)} {st.configured ? "Bot token is set on the server." : "Add TELEGRAM_BOT_TOKEN in Vercel → Environment Variables, then redeploy. Create the bot with @BotFather."}</p>
+      <h2>2. Group</h2>
+      {g ? <ul className="plain-list">
+        <li>{ok(true)} Group: <b>{g.title}</b> <small>({st.chat_id})</small></li>
+        <li>{ok(g.topics_enabled)} Topics turned on {!g.topics_enabled && <small> · Group settings → Topics → on</small>}</li>
+        <li>{ok(g.bot_admin)} {g.bot} is an admin {!g.bot_admin && <small> · Group → Administrators → Add {g.bot}</small>}</li>
+        <li>{ok(g.can_manage_topics)} Bot can manage topics {!g.can_manage_topics && <small> · edit the bot's admin rights → “Manage topics”</small>}</li>
+      </ul> : <p>{st.groupError ? <span className="warn">{st.groupError}</span> : "No group chosen yet."}</p>}
+      <p className="fineprint">Add the bot to your group as an admin, send any message in the group (e.g. <code>/start</code>), then press “Find my group”.</p>
+      <div className="button-row">
+        <button type="button" className="button secondary" disabled={busy || !st.configured} onClick={() => void run(async () => { const r = await post("detect"); setGroups(r.groups as typeof groups); })}>Find my group</button>
+        {g && <button type="button" className="button secondary" disabled={busy} onClick={() => void load()}>Re-check</button>}
+      </div>
+      {groups && (groups.length ? <ul className="plain-list">{groups.map(x => <li key={x.id}><b>{x.title}</b> <small>{x.id}{x.topics ? " · topics on" : " · topics off"}</small>{" "}
+        <button type="button" className="text-link" disabled={busy} onClick={() => void run(async () => { await post("use", { chat_id: x.id }); setGroups(null); await load(); })}>Use this group</button></li>)}</ul>
+        : <p className="warn">No groups found. Make sure the bot is in the group and someone sent a message in the last 24 hours.</p>)}
+      <details><summary>Enter the group ID manually</summary>
+        <div className="form-row"><label>Group chat ID<input value={manual} onChange={e => setManual(e.target.value)} placeholder="-1001234567890" /></label>
+          <button type="button" className="button secondary" disabled={busy} onClick={() => void run(async () => { await post("use", { chat_id: manual.trim() }); await load(); })}>Use</button></div></details>
+    </div>
+    <div className="panel">
+      <h2>3. Topics ({created}/{st.list.length} created)</h2>
+      <div className="button-row">
+        <button type="button" className="button primary" disabled={busy || !ready} onClick={() => void run(async () => { await post("setup"); await load(); setMsg("Topics created. Check your group."); })}>
+          {created ? "Create missing topics" : "Create all topics"}</button>
+        <button type="button" className="button secondary" disabled={busy || !created} onClick={() => void run(async () => {
+          const r = await post("test"); const bad = (r.results as { kind: string; ok: boolean; error?: string }[]).filter(x => !x.ok);
+          setMsg(bad.length ? "Some failed: " + bad.map(b => `${b.kind} (${b.error})`).join(", ") + ". If a topic was deleted in Telegram, press “Forget topics” then create again." : "Test message sent to every topic."); })}>Send test to every topic</button>
+        <button type="button" className="button secondary" disabled={busy || !g} onClick={() => void run(async () => { const r = await post("flush"); setMsg(`Sent ${r.sent ?? 0} waiting message(s).`); })}>Send waiting messages now</button>
+        {created > 0 && <button type="button" className="text-link" disabled={busy} onClick={() => { if (confirm("Forget the saved topic IDs? (Topics stay in Telegram; new ones will be created next time.)")) void run(async () => { await post("reset"); await load(); }); }}>Forget topics</button>}
+      </div>
+      {msg && <p className="ok">{msg}</p>}
+      <div className="table-scroll"><table><thead><tr><th>On</th><th>Topic</th><th>What arrives</th><th>Created</th></tr></thead>
+        <tbody>{st.list.map(t => <tr key={t.kind}>
+          <td><input type="checkbox" aria-label={`Send ${t.name}`} checked={!st.off.includes(t.kind)} disabled={busy} onChange={e => {
+            const off = e.target.checked ? st.off.filter(k => k !== t.kind) : [...st.off, t.kind];
+            void run(async () => { await h.act("settings.telegram", { off }); setSt({ ...st, off }); }); }} /></td>
+          <td><b>{t.name}</b></td><td><small>{t.about}</small></td><td>{st.topics[t.kind] ? `✓ #${st.topics[t.kind]}` : "—"}</td></tr>)}</tbody></table></div>
+      <p className="fineprint">Messages include customer names, phones and addresses. Keep the group private and only add your team. Messages are sent with “protect content” (no forwarding/saving).</p>
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+      </div>;
 }

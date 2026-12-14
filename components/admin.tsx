@@ -2,14 +2,14 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, BookOpen, CalendarDays, Download, History, LayoutDashboard, Megaphone, QrCode, Receipt, ScanLine,
-  ShieldCheck, ShoppingBag, Store as StoreIcon, Users, Wallet } from "lucide-react";
+  Send, ShieldCheck, ShoppingBag, Store as StoreIcon, Users, Wallet } from "lucide-react";
 import { useHub } from "./provider";
 import { Empty, Modal } from "./ui";
 import { money, csvCell, STATUS_LABEL } from "@/lib/rules";
 import { isTeam, PERMISSION_GROUPS, ROLE_LABEL } from "@/lib/preorder";
 import { hubCall } from "@/lib/live";
 import type { AuditEntry, Order, Payment } from "@/lib/types";
-import { AnnouncementsTab, BooksTab, LaunchesTab, PaymentSettingsTab, StoreTab, TeamTab } from "./admin-manage";
+import { AnnouncementsTab, BooksTab, LaunchesTab, PaymentSettingsTab, StoreTab, TeamTab, TelegramTab } from "./admin-manage";
 
 export const myt = (s: string) => new Date(s).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur", dateStyle: "medium", timeStyle: "short" });
 const ref = (o: Order) => o.ref || "FX-" + (o.number ?? o.id.slice(0, 8));
@@ -46,6 +46,7 @@ export function Admin() {
     { id: "logs", label: "Activity log", text: "Everything that happened, by whom. Cannot be edited or deleted.", icon: History, show: can("logs.view") },
     { id: "team", label: "Team & access", text: "Who can do what. Superadmin only.", icon: Users, show: superadmin },
     { id: "paymentsettings", label: "Payment settings", text: "CHIP gateway and the DuitNow QR backup. Superadmin only.", icon: Wallet, show: superadmin },
+    { id: "telegram", label: "Telegram", text: "One private group, one topic per kind of event. Superadmin only.", icon: Send, show: superadmin },
   ].filter(t => t.show);
   const current = tabs.find(t => t.id === tab) || tabs[0];
   const pendingReceipts = h.data.orders.filter(o => o.payments?.some(p => p.provider === "manual_qr" && p.status === "pending")).length;
@@ -77,6 +78,7 @@ export function Admin() {
       {current.id === "logs" && <LogsTab />}
       {current.id === "team" && <TeamTab />}
       {current.id === "paymentsettings" && <PaymentSettingsTab />}
+      {current.id === "telegram" && <TelegramTab />}
     </section>
     {openOrder && <OrderModal id={openOrder} onClose={() => setOpenOrder(null)} />}
   </div>;

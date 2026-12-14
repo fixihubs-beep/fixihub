@@ -76,7 +76,7 @@ export function PickupScanner() {
       <button className="button secondary" disabled={busy || code.trim().length < 6}>Find order</button>
     </form>
     {error && <p className="form-error" role="alert">{error}</p>}
-    {o && found && <div className={"pickup-result " + (found.can_release ? "ok" : "stop")}>
+    {o && found && <div className={"pickup-result " + (found.can_release ? "go" : "stop")}>
       <span className="eyebrow">{o.ref}</span>
       <h2>{o.customer_name}</h2>
       <p>{o.phone}</p>
@@ -88,7 +88,7 @@ export function PickupScanner() {
       </> : <p className="form-error">{o.status === "completed" ? "Already collected." : o.fulfilment !== "pickup" ? "This order is not a pickup order." : !found.released ? "Preorder not released yet. Do not hand over." : o.status === "pending_payment" || o.status === "payment_review" ? "Not paid yet. Do not hand over." : "Cannot be collected in this status."}</p>}
       <button className="text-link" onClick={() => { setFound(null); void start(); }}>Scan next</button>
     </div>}
-    {done && <div className="pickup-result ok"><div className="paid-tick"><Check size={40} /></div><h2>Collected · {done.ref}</h2><p>Logged under your name.</p>
+    {done && <div className="pickup-result go"><div className="paid-tick"><Check size={40} /></div><h2>Collected · {done.ref}</h2><p>Logged under your name.</p>
       <button className="button primary" onClick={() => void start()}>Scan next</button></div>}
   </div>;
 }

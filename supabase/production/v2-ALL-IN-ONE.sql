@@ -6,6 +6,7 @@
 --   3. Starter book catalogue (skipped for books that already exist)
 --   4. Auto-expiry of unpaid orders every minute (pg_cron)
 --   5. Your team: roles are applied when each person first signs in with Google
+--   6. Optional: Telegram sender every minute (fill in CRON_SECRET below first)
 -- The store installs CLOSED. Open it from Admin → Store & pickup.
 -- ============================================================================
 
@@ -57,9 +58,15 @@ create table if not exists hub.settings (
  bank_name text not null default '',
  account_number text not null default '',
  payment_instructions text not null default '',
+ telegram_chat_id text not null default '',
+ telegram_topics jsonb not null default '{}'::jsonb,
+ telegram_off text[] not null default '{}',
  updated_at timestamptz not null default now()
 );
 insert into hub.settings(id) values (true) on conflict do nothing;
+alter table hub.settings add column if not exists telegram_chat_id text not null default '';
+alter table hub.settings add column if not exists telegram_topics jsonb not null default '{}'::jsonb;
+alter table hub.settings add column if not exists telegram_off text[] not null default '{}';
 
 create or replace function hub.all_permissions() returns text[] language sql immutable as $$
  select array['pos.sell','pickup.release','orders.view','orders.fulfil','orders.cancel','payments.review',
@@ -338,13 +345,22 @@ create table if not exists hub.notifications (
 create index if not exists notifications_at on hub.notifications(created_at desc);
 create table if not exists hub.outbox (
  id uuid primary key default gen_random_uuid(),
- kind text not null check (kind in ('LOGIN','ORDER','PAYMENT','FEEDBACK','CANCEL')),
+ kind text not null,
  source_id text not null, payload jsonb not null,
  created_at timestamptz not null default now(), attempts integer not null default 0,
  available_at timestamptz not null default now(), lease uuid, sent_at timestamptz, last_error text,
  unique (kind, source_id)
 );
 create index if not exists outbox_pending on hub.outbox(available_at, created_at) where sent_at is null;
+create or replace function hub.telegram_kinds() returns text[] language sql immutable as $$
+ select array['LOGIN','RETURNING','PENDING','ORDER','POS','PAYMENT','CANCEL','FULFIL','STOCK','SECURITY','FEEDBACK','SUMMARY']::text[]
+$$;
+alter table hub.outbox drop constraint if exists outbox_kind_check;
+alter table hub.outbox add constraint outbox_kind_check check (kind = any(hub.telegram_kinds()));
+-- Queue one Telegram message (deduplicated by kind + source).
+create or replace function hub.tg(p_kind text, p_source text, p_payload jsonb) returns void language sql security definer set search_path = '' as $$
+ insert into hub.outbox(kind, source_id, payload) values (p_kind, p_source, p_payload) on conflict (kind, source_id) do nothing
+$$;
 create table if not exists hub.feedback (
  id uuid primary key, user_id uuid not null references auth.users(id),
  category text not null, message text not null, page text not null, created_at timestamptz not null default now()
@@ -544,8 +560,8 @@ begin
    o.customer_name || ' · RM' || o.total || ' · ' || (select string_agg(i.quantity || '× ' || i.title, ', ') from hub.order_items i where i.order_id = o.id)
    || ' · ' || case o.fulfilment when 'pickup' then 'Pickup' when 'shipping' then 'Post' else 'Counter' end || ' · ' || p_how, o.id);
  end if;
- insert into hub.outbox(kind, source_id, payload) values ('ORDER', o.id::text, hub.order_json(o, false) || jsonb_build_object('paid_via', p_how))
-  on conflict do nothing;
+ perform hub.tg(case when o.channel = 'pos' then 'POS' else 'ORDER' end, o.id::text, hub.order_json(o, false) || jsonb_build_object('paid_via', p_how,
+  'by', (select display_name from hub.profiles where id = o.created_by), 'event', next_status));
  return next_status;
 end $$;
 
@@ -574,7 +590,7 @@ begin
    from hub.team_invites i where p.id = uid and i.email = lower(me.email) returning p.* into me;
   update hub.team_invites set used_at = now() where email = lower(me.email);
  end if;
- insert into hub.outbox(kind, source_id, payload) values ('LOGIN', uid::text, jsonb_build_object('id', uid, 'display_name', me.display_name, 'email', me.email))
+ insert into hub.outbox(kind, source_id, payload) values ('LOGIN', uid::text, jsonb_build_object('id', uid, 'display_name', me.display_name, 'email', me.email, 'role', me.role))
   on conflict do nothing;
  return me;
 end $$;
@@ -588,6 +604,99 @@ create or replace function hub.catalog() returns jsonb language sql stable set s
      where a.active and a.starts_at <= now() and (a.ends_at is null or a.ends_at > now())), '[]'),
   'store', (select hub.store_public(s) from hub.settings s where id),
   'server_now', extract(epoch from clock_timestamp()) * 1000)
+$$;
+
+-- ============================================================ TELEGRAM EVENTS
+-- Orders: unpaid/expired, cancellations/refunds, pickup & delivery. Deferred so items are included.
+create or replace function hub.tg_orders() returns trigger language plpgsql security definer set search_path = '' as $$
+declare o hub.orders; who text; kind text; ev text := new.status;
+begin
+ select * into o from hub.orders where id = new.id;
+ if o.id is null then return null; end if;
+ select display_name into who from hub.profiles where id = hub.actor_id();
+ if TG_OP = 'INSERT' then
+  if new.channel = 'online' then perform hub.tg('PENDING', new.id || ':new', hub.order_json(o, false) || jsonb_build_object('event', 'new')); end if;
+  return null;
+ end if;
+ if new.status is not distinct from old.status then return null; end if;
+ if ev = 'expired' then kind := 'PENDING';
+ elsif ev in ('cancelled','refund_requested','refunded','payment_issue') then kind := 'CANCEL';
+ elsif ev in ('ready_for_pickup','shipped') or (ev = 'completed' and old.status in ('paid','preparing','ready_for_pickup','shipped')) then kind := 'FULFIL';
+ else return null; end if;
+ perform hub.tg(kind, new.id || ':' || ev, hub.order_json(o, false) || jsonb_build_object('event', ev, 'from', old.status,
+  'by', coalesce(who, 'System'), 'reason', new.cancel_reason, 'refund_due', new.refund_due));
+ return null;
+end $$;
+drop trigger if exists tg_orders on hub.orders;
+create constraint trigger tg_orders after insert or update on hub.orders deferrable initially deferred for each row execute function hub.tg_orders();
+
+-- QR receipts approved / rejected.
+create or replace function hub.tg_payments() returns trigger language plpgsql security definer set search_path = '' as $$
+declare o hub.orders;
+begin
+ if new.provider = 'manual_qr' and old.status = 'pending' and new.status in ('paid','rejected') then
+  select * into o from hub.orders where id = new.order_id;
+  perform hub.tg('PAYMENT', new.id || ':' || new.status, (to_jsonb(new) - 'raw') || jsonb_build_object('event', new.status, 'ref', hub.ref(o),
+   'customer_name', o.customer_name, 'by', (select display_name from hub.profiles where id = new.reviewed_by)));
+ end if;
+ return null;
+end $$;
+drop trigger if exists tg_payments on hub.payments;
+create trigger tg_payments after update on hub.payments for each row execute function hub.tg_payments();
+
+-- Stock: low (5 or fewer) and sold out.
+create or replace function hub.tg_books() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+ if new.sale_mode = 'sale' and new.active and new.stock < old.stock and ((new.stock = 0 and old.stock > 0) or (new.stock <= 5 and old.stock > 5)) then
+  perform hub.tg('STOCK', new.id || ':' || extract(epoch from clock_timestamp()), jsonb_build_object('book_id', new.id, 'title', new.title,
+   'stock', new.stock, 'event', case when new.stock = 0 then 'sold_out' else 'low' end));
+ end if;
+ return null;
+end $$;
+drop trigger if exists tg_books on hub.books;
+create trigger tg_books after update of stock on hub.books for each row execute function hub.tg_books();
+
+-- Security: team sign-ins, access changes, blocked attempts, errors, store open/close, payment & Telegram settings, deletions.
+create or replace function hub.tg_audit() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+ if new.outcome in ('denied','error') or new.action like 'team.%' or new.action like 'presets.%' or new.action like 'bootstrap.%'
+  or new.action like 'settings.payment%' or new.action like 'settings.telegram%' or new.action like 'telegram.%'
+  or new.action in ('book.delete','announcement.delete') or (new.action = 'settings.store' and new.after ? 'store_open')
+  or (new.action = 'auth.login' and coalesce(new.actor_role, 'customer') <> 'customer') then
+  perform hub.tg('SECURITY', 'audit:' || new.id, to_jsonb(new) - 'user_agent');
+ end if;
+ return null;
+end $$;
+drop trigger if exists tg_audit on hub.audit_log;
+create trigger tg_audit after insert on hub.audit_log for each row execute function hub.tg_audit();
+
+-- Daily summary for one Malaysian calendar day.
+create or replace function hub.summary_day(d date) returns jsonb language sql stable set search_path = '' as $$
+ with r as (select (d::timestamp at time zone 'Asia/Kuala_Lumpur') f, ((d + 1)::timestamp at time zone 'Asia/Kuala_Lumpur') t),
+ paid as (select o.* from hub.orders o, r where o.paid_at >= r.f and o.paid_at < r.t and o.status <> 'payment_issue')
+ select jsonb_build_object(
+  'date', d::text,
+  'paid_orders', (select count(*) from paid),
+  'paid_total', (select coalesce(sum(total), 0) from paid),
+  'online_total', (select coalesce(sum(total), 0) from paid where channel = 'online'),
+  'pos_total', (select coalesce(sum(total), 0) from paid where channel = 'pos'),
+  'chip_total', (select coalesce(sum(total), 0) from paid where payment_method = 'chip'),
+  'qr_total', (select coalesce(sum(total), 0) from paid where payment_method = 'manual_qr'),
+  'top_books', coalesce((select jsonb_agg(x) from (select i.title, sum(i.quantity) copies from hub.order_items i join paid p on p.id = i.order_id
+     group by i.title order by 2 desc limit 5) x), '[]'),
+  'new_customers', (select count(*) from hub.profiles p, r where p.created_at >= r.f and p.created_at < r.t),
+  'cancelled', (select count(*) from hub.orders o, r where o.status = 'cancelled' and o.updated_at >= r.f and o.updated_at < r.t),
+  'refunded', (select count(*) from hub.orders o, r where o.status = 'refunded' and o.updated_at >= r.f and o.updated_at < r.t),
+  'expired', (select count(*) from hub.orders o, r where o.status = 'expired' and o.created_at >= r.f and o.created_at < r.t),
+  'collected', (select count(*) from hub.orders o, r where o.channel = 'online' and o.picked_up_at >= r.f and o.picked_up_at < r.t),
+  'shipped', (select count(*) from hub.orders o, r where o.shipped_at >= r.f and o.shipped_at < r.t),
+  'now_receipts', (select count(*) from hub.orders where status = 'payment_review'),
+  'now_to_prepare', (select count(*) from hub.orders where status in ('paid','preparing') and channel = 'online'),
+  'now_ready', (select count(*) from hub.orders where status = 'ready_for_pickup'),
+  'now_refunds', (select count(*) from hub.orders where status in ('refund_requested','payment_issue') or (status = 'cancelled' and refund_due)),
+  'low_stock', coalesce((select jsonb_agg(jsonb_build_object('title', title, 'stock', stock) order by stock) from hub.books
+     where active and sale_mode = 'sale' and stock <= 5), '[]'))
+ from r
 $$;
 
 -- ============================================================ 7. PUBLIC API
@@ -614,6 +723,14 @@ begin
  -- ---------------------------------------------------------------- session
  if p_action = 'session.start' then
   perform hub.log('auth.login', 'profiles', uid::text, null, null, 'Signed in');
+  if me.role = 'customer' and me.created_at < now() - interval '10 minutes' then
+   perform hub.tg('RETURNING', uid::text || ':' || to_char(now() at time zone 'Asia/Kuala_Lumpur', 'YYYY-MM-DD'), jsonb_build_object(
+    'display_name', me.display_name, 'email', me.email, 'member_since', me.created_at,
+    'paid_orders', (select count(*) from hub.orders where customer_id = uid and paid_at is not null and status <> 'refunded'),
+    'spent', (select coalesce(sum(total), 0) from hub.orders where customer_id = uid and status = any(hub.hold_statuses()) and status <> 'payment_review'),
+    'last_order', (select max(created_at) from hub.orders where customer_id = uid),
+    'open_orders', (select count(*) from hub.orders where customer_id = uid and status in ('pending_payment','payment_review','paid','preparing','ready_for_pickup'))));
+  end if;
   return jsonb_build_object('ok', true);
 
  elsif p_action = 'snapshot' then
@@ -802,14 +919,12 @@ begin
      perform hub.notify('order.cancelled', case when o.status = 'pending_payment' then null else 'cancel' end,
       'Order cancelled · ' || hub.ref(o), me.display_name || ': ' || v_note ||
       case when o.status <> 'pending_payment' then ' · Refund RM' || o.total || ' due' else '' end, o.id);
-     insert into hub.outbox(kind, source_id, payload) values ('CANCEL', o.id::text, hub.order_json(o, false) || jsonb_build_object('reason', v_note)) on conflict do nothing;
     elsif o.status = 'pending_payment' or hub.can('orders.cancel') then raise exception 'This order can no longer be cancelled.';
     else return hub.denied('order.cancel', 'orders.cancel'); end if;
    when 'request_refund' then
     if o.customer_id <> uid or o.status not in ('paid','preparing','ready_for_pickup') then raise exception 'Only a paid order that has not been collected or shipped can request a refund.'; end if;
     update hub.orders set status = 'refund_requested', cancel_reason = v_note where id = o.id;
     perform hub.notify('refund.requested', 'cancel', 'Refund requested · ' || hub.ref(o), o.customer_name || ': ' || v_note, o.id);
-    insert into hub.outbox(kind, source_id, payload) values ('CANCEL', o.id::text, hub.order_json(o, false) || jsonb_build_object('reason', 'Refund request: ' || v_note)) on conflict do nothing;
    when 'prepare' then
     if not hub.can('orders.fulfil') then return hub.denied('order.prepare', 'orders.fulfil'); end if;
     if o.status <> 'paid' then raise exception 'Only paid orders can be prepared.'; end if;
@@ -962,6 +1077,16 @@ begin
   select * into s from hub.settings where id;
   return to_jsonb(s);
 
+ elsif p_action = 'settings.telegram' then
+  if not hub.is_superadmin() then return hub.denied(p_action, 'superadmin'); end if;
+  select coalesce(array_agg(distinct x), '{}') into v_perms from jsonb_array_elements_text(coalesce(p_data -> 'off', '[]')) x;
+  if not v_perms <@ hub.telegram_kinds() then raise exception 'Unknown Telegram topic.'; end if;
+  update hub.settings set telegram_off = v_perms,
+   telegram_chat_id = case when p_data ? 'chat_id' then coalesce(nullif(trim(p_data ->> 'chat_id'), ''), '') else telegram_chat_id end where id;
+  if p_data ? 'chat_id' and nullif(trim(p_data ->> 'chat_id'), '') is not null and trim(p_data ->> 'chat_id') !~ '^-?[0-9]{5,20}$' then raise exception 'Telegram chat ID must be a number like -1001234567890.'; end if;
+  select * into s from hub.settings where id;
+  return to_jsonb(s);
+
  -- ---------------------------------------------------------------- team & permissions (superadmin)
  elsif p_action = 'team.list' then
   if not hub.is_superadmin() then return hub.denied(p_action, 'superadmin'); end if;
@@ -1105,7 +1230,8 @@ begin
    update hub.orders set status = 'payment_review', expires_at = null, payment_method = 'manual_qr' where id = o.id;
    perform hub.notify('payment.review', null, 'Receipt to verify · ' || hub.ref(o), o.customer_name || ' · RM' || o.total || ' · ref ' || trim(p_data ->> 'reference'), o.id);
   end if;
-  insert into hub.outbox(kind, source_id, payload) select 'PAYMENT', x.id::text, to_jsonb(x) - 'raw' from hub.payments x where x.receipt_path = u.path on conflict do nothing;
+  insert into hub.outbox(kind, source_id, payload) select 'PAYMENT', x.id::text, (to_jsonb(x) - 'raw') || jsonb_build_object('event', 'uploaded',
+   'ref', hub.ref(o), 'customer_name', o.customer_name, 'phone', o.phone, 'late', o.status = 'expired') from hub.payments x where x.receipt_path = u.path on conflict do nothing;
   return jsonb_build_object('ok', true, 'order_id', o.id);
 
  elsif p_action = 'outbox.claim' then
@@ -1121,6 +1247,20 @@ begin
   update hub.outbox set available_at = now() + make_interval(secs => greatest(30, least(86400, coalesce((p_data ->> 'delay')::integer, 60)))),
    last_error = left(p_data ->> 'error', 120), lease = null where id = (p_data ->> 'id')::uuid and lease = (p_data ->> 'lease')::uuid;
 
+ elsif p_action = 'telegram.config' then
+  return jsonb_build_object('chat_id', s.telegram_chat_id, 'topics', s.telegram_topics, 'off', to_jsonb(s.telegram_off),
+   'is_superadmin', p_actor is not null and hub.is_superadmin(p_actor));
+ elsif p_action = 'telegram.save' then
+  if not hub.is_superadmin(p_actor) then raise exception 'Superadmin access required.'; end if;
+  if p_data ? 'chat_id' and coalesce(p_data ->> 'chat_id', '') !~ '^(-?[0-9]{5,20})?$' then raise exception 'Invalid chat ID.'; end if;
+  perform set_config('hub.action', 'telegram.save', true);
+  update hub.settings set telegram_chat_id = case when p_data ? 'chat_id' then coalesce(p_data ->> 'chat_id', '') else telegram_chat_id end,
+   telegram_topics = case when p_data ? 'topics' then coalesce(p_data -> 'topics', '{}') else telegram_topics end where id;
+  select * into s from hub.settings where id;
+  return jsonb_build_object('chat_id', s.telegram_chat_id, 'topics', s.telegram_topics, 'off', to_jsonb(s.telegram_off));
+ elsif p_action = 'summary.enqueue' then
+  perform hub.tg('SUMMARY', hub.summary_day(coalesce(nullif(p_data ->> 'date', '')::date, (now() at time zone 'Asia/Kuala_Lumpur')::date - 1)) ->> 'date',
+   hub.summary_day(coalesce(nullif(p_data ->> 'date', '')::date, (now() at time zone 'Asia/Kuala_Lumpur')::date - 1)));
  elsif p_action = 'feedback' then
   if not exists(select 1 from hub.profiles where id = p_actor and active) then raise exception 'Sign in with Google to send feedback.'; end if;
   if p_data ->> 'category' not in ('Feedback','Order issue','Payment issue','Website issue') or length(trim(coalesce(p_data ->> 'message', ''))) not between 10 and 2000 then
@@ -1287,3 +1427,18 @@ select hub.invite('seladevs@gmail.com',       'cashier');
 -- Check: who is set up, and who still needs to sign in
 select i.email, i.role, case when p.id is null then 'waiting for first Google sign-in' else 'active as ' || p.role end as status
 from hub.team_invites i left join hub.profiles p on lower(p.email) = i.email order by i.role;
+
+-- ============================================================ 6. OPTIONAL: TELEGRAM EVERY MINUTE
+-- Sends waiting Telegram messages, retries, and the 9am daily summary on time (works on Vercel's free plan).
+-- Paste the same CRON_SECRET you set in Vercel below, then run this file (again). Leave as is to skip.
+do $$
+declare site text := 'https://fixihub.seladevs.my';
+        secret text := 'PASTE_CRON_SECRET_HERE';
+begin
+ if secret like 'PASTE%' then raise notice 'Telegram minute sender skipped (no CRON_SECRET filled in).'; return; end if;
+ create extension if not exists pg_net;
+ if exists(select 1 from cron.job where jobname = 'fixihub-telegram') then perform cron.unschedule('fixihub-telegram'); end if;
+ perform cron.schedule('fixihub-telegram', '* * * * *', format($j$select net.http_get(url := %L, headers := jsonb_build_object('Authorization', %L))$j$,
+  site || '/api/notifications/dispatch', 'Bearer ' || secret));
+exception when others then raise notice 'Telegram minute sender not set up: %. Enable pg_cron and pg_net in Database → Extensions.', sqlerrm;
+end $$;

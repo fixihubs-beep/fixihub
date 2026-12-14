@@ -9,6 +9,7 @@ import { serverCall } from "@/lib/live";
 export function FeedbackButton() {
  const h=useHub(),path=usePathname();
  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[sent,setSent]=useState(false),[id,setId]=useState('');
+ if(/^\/(admin|pos|pickup|ss)/.test(path)) return null; // staff screens: keep the sidebar and POS clear
  return <>
   <button className="feedback-float" onClick={()=>{setId(crypto.randomUUID());setOpen(true);setSent(false);setError('');}} aria-label="Send feedback or report an issue"><MessageSquare size={18}/><span>Feedback</span></button>
   {open && <Modal title="Feedback & support" onClose={()=>{if(!busy)setOpen(false);}}>

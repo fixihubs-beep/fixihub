@@ -54,7 +54,7 @@ export function AccountMenu() {
     </button>
     {open && <div className="account-dropdown" id="account-options">
       <strong>{h.profile.display_name}</strong><small>{h.profile.email}</small>
-      <Link href="/profile"><UserRound size={16} /> My profile</Link>
+      <Link href="/profile"><UserRound size={16} /> Profile & settings</Link>
       
       <LogoutButton />
     </div>}

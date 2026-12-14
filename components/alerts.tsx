@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Bell, BellOff, Volume2, X } from "lucide-react";
+import { Bell, BellOff, X } from "lucide-react";
 import { useHub } from "./provider";
 import { hubCall, accessToken } from "@/lib/live";
 import { supabase } from "@/lib/supabase";
@@ -47,18 +48,26 @@ export function playSound(kind: "order" | "cancel", force = false) {
 }
 
 // ------------------------------------------------------------------ BELL
+// Browsers only allow sound after the person interacts with the page, so the
+// first tap or key press anywhere switches sound on for this visit.
 export function NotificationBell() {
   const h = useHub();
   const allowed = h.can("notifications.receive");
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<StaffNotification[]>([]);
   const [enabled, setEnabled] = useState(false);
-  const [prefs, setPrefs] = useState({ muted: false, volume: 0.8 });
   const [live, setLive] = useState(false);
   const lastId = useRef(0);
   const ref = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { setPrefs(soundPrefs()); setEnabled(audioReady()); }, []);
+  useEffect(() => {
+    if (!allowed) return;
+    setEnabled(audioReady());
+    const unlock = () => { if (unlockAudio()) setEnabled(true); };
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
+    return () => { window.removeEventListener("pointerdown", unlock); window.removeEventListener("keydown", unlock); };
+  }, [allowed]);
   function receive(list: StaffNotification[], initial = false) {
     const fresh = list.filter(n => n.id > lastId.current).sort((a, b) => a.id - b.id);
     if (!fresh.length) return;
@@ -96,27 +105,19 @@ export function NotificationBell() {
     return () => document.removeEventListener("pointerdown", outside);
   }, []);
   if (!allowed) return null;
-  const update = (p: typeof prefs) => { setPrefs(p); saveSoundPrefs(p); };
+  const muted = soundPrefs().muted;
   return <div className="bell" ref={ref}>
-    <button className="icon-button bell-button" aria-label={`Order alerts, ${h.unread} unread`} aria-expanded={open} onClick={async () => {
-      if (!enabled) setEnabled(unlockAudio());
+    <button className="icon-button bell-button" aria-label={`Order alerts, ${h.unread} unread`} aria-expanded={open} onClick={() => {
       setOpen(!open);
       if (!open && h.unread) { h.setUnread(0); void hubCall("notifications.read").catch(() => {}); }
     }}>
-      {prefs.muted ? <BellOff size={19} /> : <Bell size={19} />}
+      {muted ? <BellOff size={19} /> : <Bell size={19} />}
       {h.unread > 0 && <span className="bell-count">{h.unread > 99 ? "99+" : h.unread}</span>}
     </button>
-    {!enabled && !prefs.muted && <button className="sound-unlock" onClick={() => { setEnabled(unlockAudio()); playSound("order", true); }}>
-      <Volume2 size={15} /> Enable order sounds</button>}
     {open && <div className="bell-panel" role="dialog" aria-label="Order alerts">
       <div className="bell-head"><b>Order alerts</b><span className={live ? "live-dot on" : "live-dot"}>{live ? "Live" : "Checking every 20s"}</span></div>
-      <div className="bell-sound">
-        <label className="checkbox"><input type="checkbox" checked={!prefs.muted} onChange={e => update({ ...prefs, muted: !e.target.checked })} /> Sound on this device</label>
-        <input type="range" min={0.05} max={1} step={0.05} value={prefs.volume} aria-label="Alert volume" onChange={e => update({ ...prefs, volume: Number(e.target.value) })} />
-        <div className="bell-test"><button onClick={() => { unlockAudio(); setEnabled(true); playSound("order", true); }}>▶ New order</button>
-          <button onClick={() => { unlockAudio(); setEnabled(true); playSound("cancel", true); }}>▶ Cancellation</button>
-          {"Notification" in window && Notification.permission === "default" && <button onClick={() => void Notification.requestPermission()}>Desktop alerts</button>}</div>
-      </div>
+      <div className="bell-hint"><span>{muted ? "Sounds are off on this device." : enabled ? "🔊 Sounds on." : "Sounds start after your first tap."}</span>
+        <Link href="/profile#alerts" onClick={() => setOpen(false)}>Sound settings</Link></div>
       <ul>
         {!items.length && <li className="bell-empty">No alerts yet.</li>}
         {items.map(n => <li key={n.id} className={"bell-item " + (n.sound || "quiet")}>
@@ -128,14 +129,41 @@ export function NotificationBell() {
   </div>;
 }
 
+/** Settings → Alerts & sounds (per device). */
+export function SoundSettings() {
+  const [prefs, setPrefs] = useState({ muted: false, volume: 0.8 });
+  const [perm, setPerm] = useState<string>("unsupported");
+  const [ready, setReady] = useState(false);
+  useEffect(() => { setPrefs(soundPrefs()); setReady(audioReady()); if ("Notification" in window) setPerm(Notification.permission); }, []);
+  const update = (p: typeof prefs) => { setPrefs(p); saveSoundPrefs(p); };
+  const test = (kind: "order" | "cancel") => { setReady(unlockAudio()); playSound(kind, true); };
+  return <div className="sound-settings">
+    <p className="sound-status">{prefs.muted ? "🔇 Sounds are off on this device." : ready ? "🔊 Sounds are on." : "🔊 Sounds start after your first tap on the page."}</p>
+    <label className="checkbox"><input type="checkbox" checked={!prefs.muted} onChange={e => update({ ...prefs, muted: !e.target.checked })} /> Play a sound for new orders and cancellations</label>
+    <label>Volume<input type="range" min={0.05} max={1} step={0.05} value={prefs.volume} onChange={e => update({ ...prefs, volume: Number(e.target.value) })} /></label>
+    <div className="bell-test">
+      <button type="button" onClick={() => test("order")}>▶ New order (chime)</button>
+      <button type="button" onClick={() => test("cancel")}>▶ Cancellation (buzz)</button>
+    </div>
+    {perm !== "unsupported" && <div>
+      <label className="checkbox"><input type="checkbox" checked={perm === "granted"} disabled={perm !== "default"}
+        onChange={() => void Notification.requestPermission().then(setPerm)} /> Show a desktop pop-up when this tab is in the background</label>
+      {perm === "denied" && <p className="fineprint">Pop-ups are blocked for this site in your browser settings.</p>}
+    </div>}
+    <p className="fineprint">These settings are saved on this device only. Set them on each phone or computer you use.</p>
+  </div>;
+}
+
 // ------------------------------------------------------------------ ANNOUNCEMENTS
 export function Announcements() {
   const h = useHub();
+  const path = usePathname();
+  const workPage = /^\/(admin|pos|pickup|ss)/.test(path || ""); // no marketing pop-ups on work screens
   const [hidden, setHidden] = useState<string[]>([]);
   useEffect(() => { try { setHidden(JSON.parse(sessionStorage.getItem("fixihub-dismissed") || "[]")); } catch {} }, []);
   const dismiss = (id: string) => { const next = [...hidden, id]; setHidden(next); sessionStorage.setItem("fixihub-dismissed", JSON.stringify(next)); };
   const visible = h.data.announcements.filter(a => !hidden.includes(a.id));
-  const banner = visible.find(a => a.kind === "banner"), popup = visible.find(a => a.kind === "popup");
+  const banner = visible.find(a => a.kind === "banner"), popup = workPage ? undefined : visible.find(a => a.kind === "popup");
   return <>
     {banner && <div className={"announce-banner " + banner.tone} role="status"><Body a={banner} />
       <button aria-label="Dismiss announcement" onClick={() => dismiss(banner.id)}><X size={16} /></button></div>}

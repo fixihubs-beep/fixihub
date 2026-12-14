@@ -7882,7 +7882,7 @@ body:has(.queue-floating) { padding-bottom: 110px; }
 .code-entry label { display: grid; gap: 4px; flex: 1; min-width: 200px; }
 .code-entry input { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-family: ui-monospace, monospace; letter-spacing: .1em; }
 .pickup-result { margin-top: 16px; padding: 18px; border-radius: 16px; border: 2px solid var(--line); background: var(--surface); }
-.pickup-result.ok { border-color: #4caf50; }
+.pickup-result.go { border-color: #4caf50; }
 .pickup-result.stop { border-color: var(--danger); }
 .pickup-result h2 { margin: 4px 0; }
 
@@ -7926,3 +7926,52 @@ body:has(.queue-floating) { padding-bottom: 110px; }
 .log-table tr.error td { background: rgba(255,193,7,.12); }
 .log-table td { vertical-align: top; font-size: 13px; }
 td progress { display: block; width: 100%; margin-top: 4px; }
+
+/* v2 responsive fixes */
+.admin-layout > * { min-width: 0; }
+.admin-sidebar nav a, .admin-sidebar nav button { white-space: nowrap; flex: none; }
+.orders-page .pay-panel .payment-instructions { display: grid; grid-template-columns: 170px minmax(0, 1fr); align-items: start; gap: 18px; }
+.pay-panel .merchant-qr { width: 170px; height: 170px; object-fit: contain; background: #fff; border-radius: 8px; padding: 6px; }
+@media (max-width: 640px) {
+  .orders-page .pay-panel .payment-instructions { grid-template-columns: 1fr; }
+  .pay-panel .merchant-qr { justify-self: center; width: 220px; height: 220px; }
+  .scanner { width: 100%; }
+}
+/* Mobile header: brand, alerts, account, bag, menu. Theme lives in the menu. */
+.nav-theme { display: none; align-items: center; gap: 10px; padding: 14px 0; margin-top: 6px; border: 0; border-top: 1px solid var(--line);
+  background: none; color: inherit; font: inherit; font-size: 14px; text-transform: uppercase; letter-spacing: .08em; cursor: pointer; }
+@media (max-width: 640px) {
+  .header-actions { gap: 10px; }
+  .header-actions .theme { display: none; }
+  .nav-theme { display: flex; }
+  .bell-count { top: -2px; right: -4px; }
+}
+.stats-grid .stat:disabled { opacity: 1; color: var(--ink); }
+
+/* /ss screenshots page */
+.ss-page h1 { margin-bottom: 8px; }
+.ss-actions { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; margin: 20px 0 30px; position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ss-actions nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.ss-actions nav a { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; }
+.ss-role { margin-bottom: 48px; scroll-margin-top: 90px; }
+.ss-role h2 small { font-size: 14px; color: var(--muted); font-weight: 400; margin-left: 8px; }
+.ss-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 18px; margin-top: 14px; }
+.ss-card { border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: var(--surface); display: grid; gap: 10px; }
+.ss-card h3 { font-size: 15px; margin: 0; line-height: 1.35; }
+.ss-pair { display: grid; grid-template-columns: 1fr 96px; gap: 10px; align-items: start; }
+.ss-pair a { display: block; height: 230px; overflow: hidden; border-radius: 8px; border: 1px solid var(--line); background: var(--soft); }
+.ss-pair img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.ss-links { display: flex; gap: 16px; font-size: 13px; font-weight: 600; }
+.ss-links a { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 640px) { .ss-grid { grid-template-columns: 1fr; } .ss-pair a { height: 190px; } .ss-pair { grid-template-columns: 1fr 80px; } }
+
+.bell-hint { padding: 10px 14px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 10px; }
+.bell-hint a { text-decoration: underline; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.sound-settings { display: grid; gap: 14px; }
+.sound-settings .bell-test { gap: 10px; }
+.sound-settings .bell-test button { padding: 10px 14px; font-size: 14px; border-radius: 10px; }
+.sound-status { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+.sound-settings .checkbox { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.sound-settings .checkbox input { width: 20px; height: 20px; min-width: 20px; margin: 0; flex: none; }
+.sound-settings label:not(.checkbox) { display: grid; gap: 6px; font-weight: 600; }
+@media (max-width: 640px) { .bell-panel { position: fixed; top: 76px; left: 8px; right: 8px; width: auto; max-height: 75vh; } }

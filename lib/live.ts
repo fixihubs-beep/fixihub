@@ -1,4 +1,10 @@
 import { supabase } from "./supabase";
+import { wakeNotifications } from "./notification-client";
+
+const READS = new Set(["catalog", "snapshot", "queue.read", "order.get", "pickup.lookup", "logs.list", "team.list", "notifications.list", "notifications.read"]);
+let wakeTimer: ReturnType<typeof setTimeout> | null = null;
+/** After any change, ask the server to send its Telegram messages now (batched). */
+function wakeSoon() { if (wakeTimer) clearTimeout(wakeTimer); wakeTimer = setTimeout(() => void wakeNotifications(), 800); }
 import type { Announcement, Book, Campaign, Order, Profile, Store } from "./types";
 
 export type Snapshot = {
@@ -16,6 +22,7 @@ export async function hubCall<T = unknown>(action: string, data: object = {}): P
     throw Error(result.error.message || "The request could not be completed.");
   }
   const value = result.data as { error?: string } | null;
+  if (!READS.has(action)) wakeSoon(); // denied attempts are logged too, so wake either way
   if (value && typeof value === "object" && !Array.isArray(value) && typeof value.error === "string") throw Error(value.error);
   return result.data as T;
 }

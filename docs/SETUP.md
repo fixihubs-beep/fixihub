@@ -71,13 +71,13 @@ The old Telegram bot token was committed in `.env.example`, and the GitHub repo 
    | `CHIP_SECRET_KEY` | test key from step 2 |
    | `CHIP_BRAND_ID` | from step 2 |
    | `CHIP_TEST_MODE` | `true` |
-   | `TELEGRAM_BOT_TOKEN` | **new** token from step 0 |
-   | `TELEGRAM_CHAT_ID`, `TELEGRAM_TOPIC_*` | same as before; add `TELEGRAM_TOPIC_CANCEL` if you make a topic for it |
+   | `TELEGRAM_BOT_TOKEN` | **new** token from step 0 (group and topics are set up in Admin, see step 5b) |
    | `CRON_SECRET` | any long random string |
 
 3. **Deploy.**
 4. **Settings → Domains** → add `fixihub.seladevs.my`. Then at your DNS provider, add a **CNAME** `fixihub` → `cname.vercel-dns.com`.
-5. `vercel.json` runs the Telegram retry worker once a day, the most the Hobby plan allows. On **Pro**, change the schedule to `*/5 * * * *`.
+5. `vercel.json` runs the worker once a day at 9am MYT, the most the Hobby plan allows. For on-time retries and the daily summary,
+   fill in `CRON_SECRET` in section 6 of `v2-ALL-IN-ONE.sql` and run it again: Supabase then calls the worker every minute for free.
 6. Check `https://fixihub.seladevs.my/api/commerce-status`. It should show `"ready":true,"chip":true,"chip_mode":"test"`.
 
 ---
@@ -112,6 +112,36 @@ Do these in order. Every change is saved in **Activity log**.
 
 ---
 
+## 5b. Telegram control room (10 min)
+
+One private group with a topic per kind of event:
+
+| Topic | What arrives |
+|---|---|
+| 🛒 Online orders | Paid online orders (items, total, pickup/post, phone, link to the order in Admin) |
+| 🧾 POS sales | Paid counter sales, with the cashier's name |
+| 📎 QR receipts | Receipt uploaded (with the file), approved or rejected and by whom |
+| ❌ Cancellations & refunds | Customer/staff cancellations, refund requests, refunds done, late payments |
+| 📦 Pickup & delivery | Ready for pickup, collected, shipped + tracking, delivered |
+| ⏳ Unpaid & expired | New unpaid reservations and lapsed ones |
+| 🆕 New sign-ups | First-ever Google sign-in (and the team role, if invited) |
+| 👋 Returning customers | Customer signs in again, once a day each: paid orders, total spent, open orders |
+| 📉 Stock alerts | 5 or fewer copies left, and sold out |
+| 🔐 Team & security | Team sign-ins, access changes, blocked attempts, errors, store opened/closed, payment/Telegram setting changes |
+| 💬 Feedback & support | Feedback form messages |
+| 📊 Daily summary | 9am: yesterday's sales (online/POS, CHIP/QR), top books, new customers, cancellations, plus what's waiting now |
+
+Setup:
+1. Telegram → **New Group** (just your team) → group settings → **Topics: on**. Telegram turns it into a supergroup.
+2. Add your bot to the group → make it **admin** with **Manage topics** turned on.
+3. Send any message in the group, e.g. `/start`.
+4. Site → **Admin → Telegram** → **Find my group** → **Use this group** → **Create all topics** → **Send test to every topic**.
+5. Untick any topic you don't want; it stops sending immediately.
+
+Messages go out a few seconds after each action. Anything that fails is retried. Messages are sent with "protect content" on, so they can't be forwarded or saved. Keep the group private, because it contains customer phone numbers and addresses.
+
+---
+
 ## 6. Test everything in CHIP test mode (45 min)
 
 Use two phones or laptops: one as a customer, one as staff with the Admin page open.
@@ -128,7 +158,7 @@ Use two phones or laptops: one as a customer, one as staff with the Admin page o
 - [ ] QR backup: Payment settings → untick CHIP → place an order → pay by QR → upload a receipt → staff approve in **QR receipts**. Tick CHIP back on.
 - [ ] Let an unpaid order sit past the hold time: it should expire and the stock should come back.
 - [ ] Log in as a cashier and open `/admin`: only POS and Pickup should show. **Activity log** should show the blocked attempts as DENIED.
-- [ ] Check that the Telegram group received paid / cancel / QR-receipt messages.
+- [ ] Check that each Telegram topic received its messages (paid, POS, receipt, cancel, pickup, stock, team sign-in).
 
 ---
 

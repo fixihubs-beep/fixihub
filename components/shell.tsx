@@ -93,6 +93,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
               {label === "Preorders" && <span className="nav-dot" />}
             </Link>
           ))}
+          <button
+            type="button"
+            className="nav-theme"
+            onClick={() => {
+              setDark(!dark);
+              localStorage.setItem("fixihub-theme", dark ? "light" : "dark");
+            }}
+          >
+            {dark ? <Sun size={17} /> : <Moon size={17} />} {dark ? "Light mode" : "Dark mode"}
+          </button>
         </nav>
         <div className="header-actions">
           <button

@@ -181,7 +181,7 @@ export function WaitingRoom() {
             : "A place for your preorder."}
       </h1>
       <p>
-        Up to {h.store?.queue_slots ?? 50} customers can check out at once. When admitted, you have{" "}
+        Up to {h.store?.queue_slots ?? 50} {(h.store?.queue_slots ?? 50) === 1 ? "customer" : "customers"} can check out at once. When admitted, you have{" "}
         {h.store?.queue_minutes ?? 10} minutes to place your order.
       </p>
       {q.ticket?.state === "waiting" && (

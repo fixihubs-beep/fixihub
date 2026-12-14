@@ -222,6 +222,36 @@ async function main() {
   await as(ids.S2);
   await fails(() => api("team.update", { id: ids.S2, role: "admin", permissions: [], active: true }), /own access/);
 
+  // Telegram hub: every topic receives its events, each once
+  await root(`update hub.profiles set created_at = now() - interval '2 days' where id = '${ids.A}'`);
+  await as(ids.A); await api("session.start"); await api("session.start");
+  await as(ids.S2);
+  await api("stock.adjust", { book_id: book.id, delta: 10, reason: "Big delivery" });
+  rows = await root(`select stock from hub.books where id='${book.id}'`);
+  await as(ids.S2); await api("stock.adjust", { book_id: book.id, delta: 3 - rows[0].stock, reason: "Count correction" });
+  await server(); await srv("summary.enqueue", null, { date: new Date().toISOString().slice(0, 10) }); await srv("summary.enqueue", null, { date: new Date().toISOString().slice(0, 10) });
+  const kinds = await root(`select kind, count(*)::int n from hub.outbox group by kind`);
+  const count = Object.fromEntries(kinds.map((k: any) => [k.kind, k.n]));
+  for (const k of ["LOGIN", "RETURNING", "PENDING", "ORDER", "POS", "PAYMENT", "CANCEL", "FULFIL", "STOCK", "SECURITY", "SUMMARY"]) assert.ok(count[k] > 0, "Telegram topic has events: " + k);
+  assert.equal(count.RETURNING, 1, "returning sign-in once per day");
+  assert.equal(count.SUMMARY, 1, "one summary per day");
+  rows = await root(`select payload from hub.outbox where kind='CANCEL'`);
+  assert.ok(rows.some((r: any) => r.payload.event === "refunded") && rows.some((r: any) => r.payload.event === "refund_requested" || r.payload.event === "cancelled"));
+  rows = await root(`select payload from hub.outbox where kind='PAYMENT'`);
+  assert.ok(rows.some((r: any) => r.payload.event === "uploaded") && rows.some((r: any) => r.payload.event === "paid" && r.payload.by));
+  rows = await root(`select payload from hub.outbox where kind='SECURITY'`);
+  assert.ok(rows.some((r: any) => r.payload.outcome === "denied") && rows.some((r: any) => r.payload.action === "team.update"));
+  rows = await root(`select payload from hub.outbox where kind='FULFIL'`); assert.ok(rows.some((r: any) => r.payload.event === "completed"));
+  rows = await root(`select payload from hub.outbox where kind='SUMMARY'`); assert.ok(Number(rows[0].payload.paid_orders) >= 1);
+  // Telegram settings: superadmin only
+  await as(ids.C); r = await api("settings.telegram", { off: ["RETURNING"] }); assert.equal(r.denied, true);
+  await as(ids.S2); r = await api("settings.telegram", { off: ["RETURNING"], chat_id: "-1001234567890" }); assert.deepEqual(r.telegram_off, ["RETURNING"]);
+  await fails(() => api("settings.telegram", { off: ["NOPE"] }), /Unknown Telegram topic/);
+  await server();
+  await fails(() => srv("telegram.save", ids.C, { topics: { ORDER: 5 } }), /Superadmin/);
+  r = await srv("telegram.save", ids.S2, { topics: { ORDER: 5, POS: 7 } }); assert.equal(r.topics.ORDER, 5);
+  r = await srv("telegram.config", ids.S2); assert.equal(r.is_superadmin, true); assert.equal(r.chat_id, "-1001234567890");
+
   // Bootstrap function
   rows = await root(`select hub.make_superadmin('nobody@x.my') r`); assert.match(rows[0].r, /No profile/);
   console.log("ALL DATABASE CHECKS PASSED");
