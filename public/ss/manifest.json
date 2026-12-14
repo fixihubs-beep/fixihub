@@ -1,0 +1,405 @@
+{
+ "taken": "2026-12-14T07:21:48+00:00",
+ "shots": [
+  {
+   "id": "01-guest-home",
+   "role": "Guest",
+   "name": "home",
+   "caption": "Home page (not signed in)",
+   "desktop": "01-guest-home-desktop.jpg",
+   "mobile": "01-guest-home-mobile.jpg"
+  },
+  {
+   "id": "02-guest-catalog",
+   "role": "Guest",
+   "name": "catalog",
+   "caption": "All books, with live stock status",
+   "desktop": "02-guest-catalog-desktop.jpg",
+   "mobile": "02-guest-catalog-mobile.jpg"
+  },
+  {
+   "id": "03-guest-sign-in",
+   "role": "Guest",
+   "name": "sign-in",
+   "caption": "Sign in with Google",
+   "desktop": "03-guest-sign-in-desktop.jpg",
+   "mobile": "03-guest-sign-in-mobile.jpg"
+  },
+  {
+   "id": "04-customer-popup",
+   "role": "Customer",
+   "name": "popup",
+   "caption": "Pop-up announcement (set by admin)",
+   "desktop": "04-customer-popup-desktop.jpg",
+   "mobile": "04-customer-popup-mobile.jpg"
+  },
+  {
+   "id": "05-customer-home",
+   "role": "Customer",
+   "name": "home",
+   "caption": "Home, with the banner announcement",
+   "desktop": "05-customer-home-desktop.jpg",
+   "mobile": "05-customer-home-mobile.jpg"
+  },
+  {
+   "id": "06-customer-menu",
+   "role": "Customer",
+   "name": "menu",
+   "caption": "Navigation (on phones: menu with dark-mode switch)",
+   "desktop": "06-customer-menu-desktop.jpg",
+   "mobile": "06-customer-menu-mobile.jpg"
+  },
+  {
+   "id": "07-customer-catalog",
+   "role": "Customer",
+   "name": "catalog",
+   "caption": "All books",
+   "desktop": "07-customer-catalog-desktop.jpg",
+   "mobile": "07-customer-catalog-mobile.jpg"
+  },
+  {
+   "id": "08-customer-product-in-stock",
+   "role": "Customer",
+   "name": "product-in-stock",
+   "caption": "In-stock book: add to bag, pickup or post",
+   "desktop": "08-customer-product-in-stock-desktop.jpg",
+   "mobile": "08-customer-product-in-stock-mobile.jpg"
+  },
+  {
+   "id": "09-customer-product-preorder",
+   "role": "Customer",
+   "name": "product-preorder",
+   "caption": "Preorder book: window, release date, copies left",
+   "desktop": "09-customer-product-preorder-desktop.jpg",
+   "mobile": "09-customer-product-preorder-mobile.jpg"
+  },
+  {
+   "id": "10-customer-preorders",
+   "role": "Customer",
+   "name": "preorders",
+   "caption": "Preorders page (live launch)",
+   "desktop": "10-customer-preorders-desktop.jpg",
+   "mobile": "10-customer-preorders-mobile.jpg"
+  },
+  {
+   "id": "11-customer-checkout-pickup",
+   "role": "Customer",
+   "name": "checkout-pickup",
+   "caption": "Checkout: pickup in store (free)",
+   "desktop": "11-customer-checkout-pickup-desktop.jpg",
+   "mobile": "11-customer-checkout-pickup-mobile.jpg"
+  },
+  {
+   "id": "12-customer-checkout-post",
+   "role": "Customer",
+   "name": "checkout-post",
+   "caption": "Checkout: post to me, postage by state",
+   "desktop": "12-customer-checkout-post-desktop.jpg",
+   "mobile": "12-customer-checkout-post-mobile.jpg"
+  },
+  {
+   "id": "13-customer-orders",
+   "role": "Customer",
+   "name": "orders",
+   "caption": "My orders: pay now, pickup QR, collected, cancelled",
+   "desktop": "13-customer-orders-desktop.jpg",
+   "mobile": "13-customer-orders-mobile.jpg"
+  },
+  {
+   "id": "14-customer-qr-backup",
+   "role": "Customer",
+   "name": "qr-backup",
+   "caption": "QR backup: DuitNow QR + receipt upload",
+   "desktop": "14-customer-qr-backup-desktop.jpg",
+   "mobile": "14-customer-qr-backup-mobile.jpg"
+  },
+  {
+   "id": "15-customer-payment-received",
+   "role": "Customer",
+   "name": "payment-received",
+   "caption": "After paying with CHIP",
+   "desktop": "15-customer-payment-received-desktop.jpg",
+   "mobile": "15-customer-payment-received-mobile.jpg"
+  },
+  {
+   "id": "16-customer-profile",
+   "role": "Customer",
+   "name": "profile",
+   "caption": "Profile & settings: name and saved address",
+   "desktop": "16-customer-profile-desktop.jpg",
+   "mobile": "16-customer-profile-mobile.jpg"
+  },
+  {
+   "id": "17-customer-waiting-room",
+   "role": "Customer",
+   "name": "waiting-room",
+   "caption": "Waiting room for big launches (admin can switch it on)",
+   "desktop": "17-customer-waiting-room-desktop.jpg",
+   "mobile": "17-customer-waiting-room-mobile.jpg"
+  },
+  {
+   "id": "18-customer-orders-2",
+   "role": "Customer",
+   "name": "orders-2",
+   "caption": "My orders (another customer): shipped, refund requested, receipt under review, expired",
+   "desktop": "18-customer-orders-2-desktop.jpg",
+   "mobile": "18-customer-orders-2-mobile.jpg"
+  },
+  {
+   "id": "19-cashier-workspace",
+   "role": "Cashier",
+   "name": "workspace",
+   "caption": "Cashier workspace: only POS and pickup",
+   "desktop": "19-cashier-workspace-desktop.jpg",
+   "mobile": "19-cashier-workspace-mobile.jpg"
+  },
+  {
+   "id": "20-cashier-alerts",
+   "role": "Cashier",
+   "name": "alerts",
+   "caption": "Order alerts bell: live list, link to sound settings",
+   "desktop": "20-cashier-alerts-desktop.jpg",
+   "mobile": "20-cashier-alerts-mobile.jpg"
+  },
+  {
+   "id": "21-cashier-sound-settings",
+   "role": "Cashier",
+   "name": "sound-settings",
+   "caption": "Settings \u2192 Alerts & sounds: on/off, volume, test both sounds",
+   "desktop": "21-cashier-sound-settings-desktop.jpg",
+   "mobile": "21-cashier-sound-settings-mobile.jpg"
+  },
+  {
+   "id": "22-cashier-pos",
+   "role": "Cashier",
+   "name": "pos",
+   "caption": "POS: tap books to build the sale",
+   "desktop": "22-cashier-pos-desktop.jpg",
+   "mobile": "22-cashier-pos-mobile.jpg"
+  },
+  {
+   "id": "23-cashier-pos-qr",
+   "role": "Cashier",
+   "name": "pos-qr",
+   "caption": "POS: customer scans the CHIP QR to pay",
+   "desktop": "23-cashier-pos-qr-desktop.jpg",
+   "mobile": "23-cashier-pos-qr-mobile.jpg"
+  },
+  {
+   "id": "24-cashier-pos-paid",
+   "role": "Cashier",
+   "name": "pos-paid",
+   "caption": "POS: paid, screen updates by itself",
+   "desktop": "24-cashier-pos-paid-desktop.jpg",
+   "mobile": "24-cashier-pos-paid-mobile.jpg"
+  },
+  {
+   "id": "25-cashier-pickup-found",
+   "role": "Cashier",
+   "name": "pickup-found",
+   "caption": "Pickup scanner: order found, safe to hand over",
+   "desktop": "25-cashier-pickup-found-desktop.jpg",
+   "mobile": "25-cashier-pickup-found-mobile.jpg"
+  },
+  {
+   "id": "26-cashier-pickup-done",
+   "role": "Cashier",
+   "name": "pickup-done",
+   "caption": "Pickup: collected and logged",
+   "desktop": "26-cashier-pickup-done-desktop.jpg",
+   "mobile": "26-cashier-pickup-done-mobile.jpg"
+  },
+  {
+   "id": "27-staff-overview",
+   "role": "Staff",
+   "name": "overview",
+   "caption": "Staff overview: today's numbers and to-dos",
+   "desktop": "27-staff-overview-desktop.jpg",
+   "mobile": "27-staff-overview-mobile.jpg"
+  },
+  {
+   "id": "28-staff-orders",
+   "role": "Staff",
+   "name": "orders",
+   "caption": "Orders needing attention, with search and filters",
+   "desktop": "28-staff-orders-desktop.jpg",
+   "mobile": "28-staff-orders-mobile.jpg"
+  },
+  {
+   "id": "29-staff-order-detail",
+   "role": "Staff",
+   "name": "order-detail",
+   "caption": "Order detail: fulfilment buttons and full history",
+   "desktop": "29-staff-order-detail-desktop.jpg",
+   "mobile": "29-staff-order-detail-mobile.jpg"
+  },
+  {
+   "id": "30-staff-receipts",
+   "role": "Staff",
+   "name": "receipts",
+   "caption": "QR receipts waiting for bank check",
+   "desktop": "30-staff-receipts-desktop.jpg",
+   "mobile": "30-staff-receipts-mobile.jpg"
+  },
+  {
+   "id": "31-staff-receipt-review",
+   "role": "Staff",
+   "name": "receipt-review",
+   "caption": "Receipt review: approve only after finding it in the bank",
+   "desktop": "31-staff-receipt-review-desktop.jpg",
+   "mobile": "31-staff-receipt-review-mobile.jpg"
+  },
+  {
+   "id": "32-staff-stock",
+   "role": "Staff",
+   "name": "stock",
+   "caption": "Books & stock (staff can adjust stock only)",
+   "desktop": "32-staff-stock-desktop.jpg",
+   "mobile": "32-staff-stock-mobile.jpg"
+  },
+  {
+   "id": "33-staff-stock-adjust",
+   "role": "Staff",
+   "name": "stock-adjust",
+   "caption": "Stock change with a reason (logged)",
+   "desktop": "33-staff-stock-adjust-desktop.jpg",
+   "mobile": "33-staff-stock-adjust-mobile.jpg"
+  },
+  {
+   "id": "34-admin-overview",
+   "role": "Admin",
+   "name": "overview",
+   "caption": "Admin overview",
+   "desktop": "34-admin-overview-desktop.jpg",
+   "mobile": "34-admin-overview-mobile.jpg"
+  },
+  {
+   "id": "35-admin-refund",
+   "role": "Admin",
+   "name": "refund",
+   "caption": "Refund request: cancel and 'Refund done' buttons",
+   "desktop": "35-admin-refund-desktop.jpg",
+   "mobile": "35-admin-refund-mobile.jpg"
+  },
+  {
+   "id": "36-admin-book-editor",
+   "role": "Admin",
+   "name": "book-editor",
+   "caption": "Book editor: price, sale mode, covers, visibility",
+   "desktop": "36-admin-book-editor-desktop.jpg",
+   "mobile": "36-admin-book-editor-mobile.jpg"
+  },
+  {
+   "id": "37-admin-launches",
+   "role": "Admin",
+   "name": "launches",
+   "caption": "Launches: preorder campaigns with live progress",
+   "desktop": "37-admin-launches-desktop.jpg",
+   "mobile": "37-admin-launches-mobile.jpg"
+  },
+  {
+   "id": "38-admin-launch-editor",
+   "role": "Admin",
+   "name": "launch-editor",
+   "caption": "Launch editor (Malaysia time)",
+   "desktop": "38-admin-launch-editor-desktop.jpg",
+   "mobile": "38-admin-launch-editor-mobile.jpg"
+  },
+  {
+   "id": "39-admin-announcements",
+   "role": "Admin",
+   "name": "announcements",
+   "caption": "Announcements: live, scheduled, banner or pop-up",
+   "desktop": "39-admin-announcements-desktop.jpg",
+   "mobile": "39-admin-announcements-mobile.jpg"
+  },
+  {
+   "id": "40-admin-announcement-editor",
+   "role": "Admin",
+   "name": "announcement-editor",
+   "caption": "Announcement editor",
+   "desktop": "40-admin-announcement-editor-desktop.jpg",
+   "mobile": "40-admin-announcement-editor-mobile.jpg"
+  },
+  {
+   "id": "41-admin-store",
+   "role": "Admin",
+   "name": "store",
+   "caption": "Store & pickup: open/close, pickup point, postage, queue",
+   "desktop": "41-admin-store-desktop.jpg",
+   "mobile": "41-admin-store-mobile.jpg"
+  },
+  {
+   "id": "42-admin-reports",
+   "role": "Admin",
+   "name": "reports",
+   "caption": "Reports: paid sales by channel, method, book and day",
+   "desktop": "42-admin-reports-desktop.jpg",
+   "mobile": "42-admin-reports-mobile.jpg"
+  },
+  {
+   "id": "43-admin-activity-log",
+   "role": "Admin",
+   "name": "activity-log",
+   "caption": "Activity log: every change, by whom",
+   "desktop": "43-admin-activity-log-desktop.jpg",
+   "mobile": "43-admin-activity-log-mobile.jpg"
+  },
+  {
+   "id": "44-superadmin-overview",
+   "role": "Superadmin",
+   "name": "overview",
+   "caption": "Superadmin overview: all tabs",
+   "desktop": "44-superadmin-overview-desktop.jpg",
+   "mobile": "44-superadmin-overview-mobile.jpg"
+  },
+  {
+   "id": "45-superadmin-team",
+   "role": "Superadmin",
+   "name": "team",
+   "caption": "Team & access: everyone with a role",
+   "desktop": "45-superadmin-team-desktop.jpg",
+   "mobile": "45-superadmin-team-mobile.jpg"
+  },
+  {
+   "id": "46-superadmin-permissions",
+   "role": "Superadmin",
+   "name": "permissions",
+   "caption": "Per-person permissions (cashier shown)",
+   "desktop": "46-superadmin-permissions-desktop.jpg",
+   "mobile": "46-superadmin-permissions-mobile.jpg"
+  },
+  {
+   "id": "47-superadmin-preset",
+   "role": "Superadmin",
+   "name": "preset",
+   "caption": "Role preset editor",
+   "desktop": "47-superadmin-preset-desktop.jpg",
+   "mobile": "47-superadmin-preset-mobile.jpg"
+  },
+  {
+   "id": "48-superadmin-payments",
+   "role": "Superadmin",
+   "name": "payments",
+   "caption": "Payment settings: CHIP + DuitNow QR backup",
+   "desktop": "48-superadmin-payments-desktop.jpg",
+   "mobile": "48-superadmin-payments-mobile.jpg"
+  },
+  {
+   "id": "49-superadmin-telegram",
+   "role": "Superadmin",
+   "name": "telegram",
+   "caption": "Telegram control room: group connected, 12 topics, test sent",
+   "desktop": "49-superadmin-telegram-desktop.jpg",
+   "mobile": "49-superadmin-telegram-mobile.jpg"
+  },
+  {
+   "id": "50-superadmin-blocked",
+   "role": "Superadmin",
+   "name": "blocked",
+   "caption": "Activity log filtered to blocked attempts",
+   "desktop": "50-superadmin-blocked-desktop.jpg",
+   "mobile": "50-superadmin-blocked-mobile.jpg"
+  }
+ ]
+}

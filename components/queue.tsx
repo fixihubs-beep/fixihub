@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, useRef } from "react";
-import { liveCall } from "@/lib/live";
+import { hubCall } from "@/lib/live";
 import { useHub } from "./provider";
 import { queueAction, type QueueTicket } from "@/lib/queue";
 import { Clock, Users } from "lucide-react";
@@ -36,7 +36,7 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
   const offset = useRef(0);
   const call = async (userId: string, action: "read" | "join" | "leave" = "read") => {
     if (h.demo) return queueAction(userId, action);
-    const result = await liveCall<{ ticket: QueueTicket | null; ahead: number; server_now: number }>("queue." + action);
+    const result = await hubCall<{ ticket: QueueTicket | null; ahead: number; server_now: number }>("queue." + action);
     offset.current = result.server_now - Date.now();
     return result;
   };
@@ -46,7 +46,7 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
     setReady(false);
     setError("");
     async function sync() {
-      if (!id || (!h.demo && !h.backendReady)) {
+      if (!id || !h.backendReady || !h.store?.queue_enabled) {
         if (alive) {
           setState({ ticket: null, ahead: 0 });
           setReady(true);
@@ -76,7 +76,7 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
       clearInterval(interval);
       clearInterval(clock);
     };
-  }, [id, h.demo, h.backendReady]);
+  }, [id, h.demo, h.backendReady, h.store?.queue_enabled]);
   async function join() {
     if (!id || (!h.demo && !h.backendReady)) return;
     try {
@@ -98,7 +98,7 @@ export function QueueProvider({ children }: { children: React.ReactNode }) {
     }
   }
   const unpaid = h.data.orders.some(
-    (o) => o.customer_id === id && o.status === "awaiting_payment",
+    (o) => o.customer_id === id && o.status === "pending_payment",
   );
   useEffect(() => {
     if (path === "/queue" && ticket?.state === "active")
@@ -181,8 +181,8 @@ export function WaitingRoom() {
             : "A place for your preorder."}
       </h1>
       <p>
-        Up to 50 customers can check out at once. When admitted, you have five
-        minutes to place your order and upload your receipt.
+        Up to {h.store?.queue_slots ?? 50} {(h.store?.queue_slots ?? 50) === 1 ? "customer" : "customers"} can check out at once. When admitted, you have{" "}
+        {h.store?.queue_minutes ?? 10} minutes to place your order.
       </p>
       {q.ticket?.state === "waiting" && (
         <>
@@ -238,7 +238,7 @@ export function WaitingRoom() {
 export function CheckoutGate({ children }: { children: React.ReactNode }) {
   const h = useHub();
   const q = useQueue();
-  if (!h.commerceAvailable || !h.profile || !h.cart.length) return <>{children}</>;
+  if (!h.store?.queue_enabled || !h.commerceAvailable || !h.profile || !h.cart.length) return <>{children}</>;
   if (
     !q.ready ||
     q.ticket?.state !== "active" ||

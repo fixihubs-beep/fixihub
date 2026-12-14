@@ -1,106 +1,42 @@
-import type { Data, Order, Profile } from "./types";
+import type { Order, Permission, Profile } from "./types";
 export const KACAU_ID = "00000000-0000-4000-8000-000000000009";
 export const CAPACITY = 1000;
-export const HOLD_MS = 24 * 60 * 60 * 1000;
 export const FILM_DATE = "2026-11-12T00:00:00+08:00";
-export type Permission =
-  "review" | "catalog" | "reports" | "staff" | "security";
-export function can(profile: Profile | null, permission: Permission) {
+
+/** UI convenience only. The database re-checks every permission on every action. */
+export function can(profile: Profile | null | undefined, permission: Permission) {
   if (!profile || profile.active === false) return false;
-  const roles = {
-    review: ["staff", "admin", "superadmin"],
-    catalog: ["admin", "superadmin"],
-    reports: ["admin", "superadmin"],
-    staff: ["admin", "superadmin"],
-    security: ["superadmin"],
-  };
-  return roles[permission].includes(profile.role);
+  if (profile.role === "superadmin") return true;
+  return profile.role !== "customer" && !!profile.permissions?.includes(permission);
 }
-export function requirePermission(
-  profile: Profile | null,
-  permission: Permission,
-) {
-  if (!can(profile, permission))
-    throw Error("You do not have permission for this action.");
-}
+export const isTeam = (profile: Profile | null | undefined) => !!profile && profile.active !== false && profile.role !== "customer";
 export function holdsInventory(order: Order) {
-  return !["cancelled", "expired", "refunded"].includes(order.status);
+  return !["cancelled", "expired", "refunded", "payment_issue"].includes(order.status);
 }
-export function syncReservations(data: Data): Data {
-  return {
-    ...data,
-    campaigns: data.campaigns.map((c) => ({
-      ...c,
-      reserved: data.orders
-        .filter(holdsInventory)
-        .flatMap((o) => o.items)
-        .filter((i) => i.campaign_id === c.id)
-        .reduce((sum, i) => sum + i.quantity, 0),
-    })),
-  };
-}
-export function expireOrders(data: Data, now = Date.now()): Data {
-  let changed = false;
-  const events = [...(data.events || [])];
-  const orders = data.orders.map((o) => {
-    if (
-      o.status !== "awaiting_payment" ||
-      !o.expires_at ||
-      Date.parse(o.expires_at) > now ||
-      data.payments.some((p) => p.order_id === o.id && p.status !== "rejected")
-    )
-      return o;
-    changed = true;
-    events.push({
-      id: crypto.randomUUID(),
-      actor_id: "system",
-      order_id: o.id,
-      action: "order.expired",
-      detail: "Unpaid reservation expired; copies released.",
-      created_at: new Date(now).toISOString(),
-    });
-    return { ...o, status: "expired" as const };
-  });
-  return changed ? syncReservations({ ...data, orders, events }) : data;
-}
-export function assertReview(data: Data, profile: Profile | null, id: string) {
-  requirePermission(profile, "review");
-  const payment = data.payments.find((p) => p.id === id);
-  const order = data.orders.find((o) => o.id === payment?.order_id);
-  if (
-    !payment ||
-    payment.status !== "pending" ||
-    !order ||
-    order.status !== "payment_review"
-  )
-    throw Error("This receipt is no longer awaiting review.");
-  if (order.customer_id === profile!.id)
-    throw Error("You cannot review your own payment.");
-  return { payment, order };
-}
-export function assertRoleChange(
-  actor: Profile | null,
-  target: Profile,
-  role: Profile["role"],
-  active: boolean,
-  profiles: Profile[],
-) {
-  requirePermission(actor, "staff");
-  if (!["customer", "staff", "admin", "superadmin"].includes(role))
-    throw Error("Choose a valid account role.");
-  if (
-    actor?.role !== "superadmin" &&
-    (!["customer", "staff"].includes(target.role) ||
-      !["customer", "staff"].includes(role))
-  )
-    throw Error("Only a superadmin can manage administrator roles.");
-  if (
-    target.role === "superadmin" &&
-    (role !== "superadmin" || !active) &&
-    profiles.filter((p) => p.role === "superadmin" && p.active !== false)
-      .length <= 1
-  )
-    throw Error("Keep at least one active superadmin.");
-  if (actor?.id === target.id && (role !== target.role || !active))
-    throw Error("Ask another authorized administrator to change your access.");
-}
+
+export const PERMISSION_GROUPS: { group: string; items: [Permission, string, string][] }[] = [
+  { group: "Selling", items: [
+    ["pos.sell", "Use POS", "Sell at the counter and show the CHIP QR"],
+    ["pickup.release", "Release pickups", "Scan a customer's order QR and hand over the books"],
+  ] },
+  { group: "Orders", items: [
+    ["orders.view", "See all orders", "Includes customer phone numbers and addresses"],
+    ["orders.fulfil", "Fulfil orders", "Preparing, ready for pickup, shipped + tracking"],
+    ["orders.cancel", "Cancel orders", "Including paid orders (refund becomes due)"],
+    ["payments.review", "Verify QR receipts", "Approve or reject manual DuitNow transfers"],
+    ["refunds.issue", "Record refunds", "Mark refunds as completed"],
+  ] },
+  { group: "Catalogue", items: [
+    ["books.manage", "Manage books", "Add and edit books, prices, covers, visibility"],
+    ["stock.adjust", "Adjust stock", "Add or remove copies with a reason"],
+    ["campaigns.manage", "Launches", "Preorder campaigns: dates, capacity, open/close"],
+    ["announcements.manage", "Announcements", "Banners and pop-ups on the website"],
+  ] },
+  { group: "Settings & insight", items: [
+    ["store.manage", "Store settings", "Open/close store, pickup point, postage, queue"],
+    ["reports.view", "Reports", "Sales reports and CSV export"],
+    ["logs.view", "Activity logs", "See the full activity history"],
+    ["notifications.receive", "Order alerts", "Live alerts with sound for new orders and cancellations"],
+  ] },
+];
+export const ROLE_LABEL: Record<string, string> = { customer: "Customer", cashier: "Cashier", staff: "Staff", admin: "Admin", superadmin: "Superadmin" };

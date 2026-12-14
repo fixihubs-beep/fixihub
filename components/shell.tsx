@@ -14,7 +14,8 @@ import {
   Download,
 } from "lucide-react";
 import { useHub } from "./provider";
-import { can } from "@/lib/preorder";
+import { isTeam } from "@/lib/preorder";
+import { Announcements, NotificationBell } from "./alerts";
 import { FeedbackButton } from "./feedback-button";
 import { AccountMenu } from "./account-menu";
 import { FixiLoading } from "./fixi-feedback";
@@ -60,9 +61,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <div className="topline">
         <span>FIXIHUB / THE INDEPENDENT BOOKSHELF</span>
         <span>
-          {h.demo
-            ? "PREVIEW · NO REAL PAYMENTS"
-            : h.commerceAvailable ? "KACAU PREORDERS OPEN" : "WEBSITE PREORDERS COMING SOON"}{" "}
+          {h.commerceAvailable ? "STORE OPEN · PICKUP & DELIVERY" : "ONLINE STORE OPENING SOON"}{" "}
           <span className="dot" />
         </span>
       </div>
@@ -86,13 +85,24 @@ export function Shell({ children }: { children: React.ReactNode }) {
             ["/catalog", "All books"],
             ["/preorders", "Preorders"],
             ["/orders", "My orders"],
-            ...(can(h.profile, "review") ? [["/admin", "Admin"]] : []),
+            ...(h.can("pos.sell") ? [["/pos", "POS"]] : []),
+            ...(isTeam(h.profile) ? [["/admin", "Admin"]] : []),
           ].map(([url, label]) => (
             <Link key={url} href={url} className={path === url ? "active" : ""}>
               {label}
               {label === "Preorders" && <span className="nav-dot" />}
             </Link>
           ))}
+          <button
+            type="button"
+            className="nav-theme"
+            onClick={() => {
+              setDark(!dark);
+              localStorage.setItem("fixihub-theme", dark ? "light" : "dark");
+            }}
+          >
+            {dark ? <Sun size={17} /> : <Moon size={17} />} {dark ? "Light mode" : "Dark mode"}
+          </button>
         </nav>
         <div className="header-actions">
           <button
@@ -105,6 +115,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           >
             {dark ? <Sun size={19} /> : <Moon size={19} />}
           </button>
+          <NotificationBell />
           <AccountMenu />
           <Link
             href="/cart"
@@ -128,6 +139,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       </header>
+      <Announcements />
       {offline && (
         <div className="notice">
           You’re offline. Reconnect to submit orders, receipts or account
@@ -157,15 +169,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </span>
           </Link>
           <p>Good stories deserve a better home.</p>
-          <small>
-            KACAU: Movie Tie-In · Ariff Adly · 328 pages.
-            <br />
-            Expected publication 1 November 2026. Artwork belongs to its owners.
-          </small>
+          <small>Book artwork belongs to its owners.</small>
         </div>
         <div className="footer-links">
           <Link href="/about">
-            Preorder information <ArrowUpRight size={14} />
+            How ordering works <ArrowUpRight size={14} />
           </Link>
           <Link href="/admin">
             <LayoutDashboard size={15} /> Publisher workspace

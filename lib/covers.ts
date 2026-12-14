@@ -9,7 +9,7 @@ const same = (a: string, b: string) =>
 export function coverSource(book: Book) {
   return sources.find(
     (s) =>
-      book.provenance === "public_metadata" &&
+      (book.provenance ?? "public_metadata") === "public_metadata" &&
       same(book.title, s.title) &&
       same(book.author, s.author),
   );

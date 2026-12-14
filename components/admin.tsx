@@ -1,1251 +1,293 @@
 "use client";
-import { PaymentSettings } from "./payment-settings";
-import { useEffect, useState } from "react";
-import {
-  Check,
-  Download,
-  Pause,
-  Play,
-  ShieldCheck,
-  X,
-  LayoutDashboard,
-  ShoppingBag,
-  Receipt,
-  BookOpen,
-  CalendarDays,
-  Users,
-  BarChart3,
-  History,
-  LockKeyhole,
-  ArrowUpRight,
-} from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { BarChart3, BookOpen, CalendarDays, Download, History, LayoutDashboard, Megaphone, QrCode, Receipt, ScanLine,
+  Send, ShieldCheck, ShoppingBag, Store as StoreIcon, Users, Wallet } from "lucide-react";
 import { useHub } from "./provider";
-import { Empty, Modal, Status } from "./ui";
-import { BookCover } from "./book-cover";
-import { money, csvCell } from "@/lib/rules";
-import { can, CAPACITY, holdsInventory, KACAU_ID } from "@/lib/preorder";
-import type { Book, Campaign, Order, Payment, Profile } from "@/lib/types";
-function localInput(value: string) {
-  return new Date(Date.parse(value) + 8 * 3600000).toISOString().slice(0, 16);
+import { Empty, Modal } from "./ui";
+import { money, csvCell, STATUS_LABEL } from "@/lib/rules";
+import { isTeam, PERMISSION_GROUPS, ROLE_LABEL } from "@/lib/preorder";
+import { hubCall } from "@/lib/live";
+import type { AuditEntry, Order, Payment } from "@/lib/types";
+import { AnnouncementsTab, BooksTab, LaunchesTab, PaymentSettingsTab, StoreTab, TeamTab, TelegramTab } from "./admin-manage";
+
+export const myt = (s: string) => new Date(s).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur", dateStyle: "medium", timeStyle: "short" });
+const ref = (o: Order) => o.ref || "FX-" + (o.number ?? o.id.slice(0, 8));
+const total = (o: Order) => Number(o.total ?? Number(o.book_total) + Number(o.shipping_total));
+const PAID = ["paid", "preparing", "ready_for_pickup", "shipped", "completed", "refund_requested"];
+export function StatusPill({ value }: { value: string }) { return <span className={"status " + value}>{STATUS_LABEL[value] || value.replaceAll("_", " ")}</span>; }
+function download(name: string, rows: unknown[][]) {
+  const url = URL.createObjectURL(new Blob(["﻿" + rows.map(r => r.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a"); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
 }
-const descriptions: Record<string, string> = {
-  overview: "The limited edition, at a glance.",
-  orders: "Every reservation and its next step.",
-  payments: "Match evidence to bank records before approving.",
-  catalog: "Keep the bookshelf accurate.",
-  campaigns: "Control the website preorder window.",
-  people: "Manage access without sharing identities.",
-  reports: "Separate reservations from verified payments.",
-  audit: "A record of operational changes.",
-  security: "Access governance and launch readiness.",
-};
-const tabLabels: Record<string, string> = {
-  overview: "Overview",
-  orders: "Orders",
-  payments: "Payment review",
-  catalog: "Catalog",
-  campaigns: "Campaigns",
-  people: "Team & customers",
-  reports: "Reports",
-  audit: "Audit",
-  security: "Security",
-};
-const tabIcons = {
-  overview: LayoutDashboard,
-  orders: ShoppingBag,
-  payments: Receipt,
-  catalog: BookOpen,
-  campaigns: CalendarDays,
-  people: Users,
-  reports: BarChart3,
-  audit: History,
-  security: LockKeyhole,
-};
+
+type Tab = { id: string; label: string; text: string; icon: typeof ShoppingBag; show: boolean };
 export function Admin() {
   const h = useHub();
-  const [tab, setTab] = useState("overview"),
-    [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [accessChange, setAccessChange] = useState<{
-    profile: Profile;
-    role: Profile["role"];
-    active: boolean;
-  } | null>(null);
-  const [payment, setPayment] = useState<Payment | null>(null),
-    [order, setOrder] = useState<Order | null>(null),
-    [book, setBook] = useState<Book | null>(null),
-    [campaign, setCampaign] = useState<Campaign | null>(null);
-  const [note, setNote] = useState(""),
-    [receiptUrl, setReceiptUrl] = useState(""),
-    [checked, setChecked] = useState(false),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
-  useEffect(
-    () => () => {
-      if (receiptUrl.startsWith("blob:")) URL.revokeObjectURL(receiptUrl);
-    },
-    [receiptUrl],
-  );
+  const [tab, setTab] = useState("overview");
+  const [openOrder, setOpenOrder] = useState<string | null>(null);
   useEffect(() => {
-    setTab("overview");
-    setSearch("");
-    setStatusFilter("all");
-    setAccessChange(null);
-    setPayment(null);
-    setOrder(null);
-    setBook(null);
-    setCampaign(null);
-    setReceiptUrl("");
-    setError("");
-  }, [h.profile?.id, h.profile?.role]);
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("tab")) setTab(q.get("tab")!);
+    if (q.get("order")) setOpenOrder(q.get("order"));
+  }, []);
   if (!h.ready) return <div className="page section">Loading workspace…</div>;
-  if (!can(h.profile, "review"))
-    return (
-      <Empty
-        title="The publisher workspace"
-        text="Sign in with your Google account. Workspace access is assigned to staff, admins and superadmins by an administrator."
-        href="/account"
-        label="Sign in with Google"
-      />
-    );
-  const manager = can(h.profile, "catalog"),
-    security = can(h.profile, "security");
-  const tabs = [
-    "overview",
-    "orders",
-    "payments",
-    ...(manager ? ["catalog", "campaigns", "people", "reports", "audit"] : []),
-    ...(security ? ["security"] : []),
-  ];
-  const pending = h.data.payments.filter((p) => p.status === "pending");
-  const collected = h.data.payments
-    .filter((p) => p.status === "verified")
-    .reduce((sum, p) => sum + p.amount, 0);
-  const refunded = h.data.orders
-    .filter((o) => o.status === "refunded")
-    .reduce((sum, o) => sum + o.book_total + o.shipping_total, 0);
-  const c = h.data.campaigns.find((campaign) => campaign.book_id === KACAU_ID);
-  const matches = (value: string) =>
-    value.toLowerCase().includes(search.trim().toLowerCase());
-  async function act(fn: () => Promise<void>, close?: () => void) {
-    setError("");
-    setBusy(true);
-    try {
-      await fn();
-      close?.();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  function exportReport() {
-    if (!can(h.profile, "reports")) return;
-    const rows = [
-      [
-        "Order",
-        "Customer",
-        "Status",
-        "Copies",
-        "Books MYR",
-        "Postage MYR",
-        "Approved MYR",
-        "Refunded MYR",
-      ],
-      ...h.data.orders.map((o) => [
-        o.id,
-        o.customer_name,
-        o.status,
-        o.items.reduce((n, i) => n + i.quantity, 0),
-        o.book_total,
-        o.shipping_total,
-        h.data.payments
-          .filter((p) => p.order_id === o.id && p.status === "verified")
-          .reduce((n, p) => n + p.amount, 0),
-        o.status === "refunded" ? o.book_total + o.shipping_total : 0,
-      ]),
-    ];
-    const url = URL.createObjectURL(
-      new Blob(
-        ["\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n")],
-        { type: "text/csv;charset=utf-8" },
-      ),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "fixihub-orders.csv";
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-  function openOrder(o: Order) {
-    setOrder(o);
-    setNote("");
-    setError("");
-  }
-  function openPayment(p: Payment) {
-    setPayment(p);
-    setNote("");
-    setReceiptUrl("");
-    setChecked(false);
-    setError("");
-  }
-  const filtered = h.data.orders
-    .filter(
-      (o) =>
-        matches(`${o.id} ${o.customer_name} ${o.status}`) &&
-        (statusFilter === "all" || o.status === statusFilter),
-    )
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-  const paymentRows = h.data.payments.filter(
-    (p) =>
-      matches(
-        `${p.order_id} ${p.reference} ${h.data.orders.find((o) => o.id === p.order_id)?.customer_name || ""}`,
-      ) &&
-      (statusFilter === "all" || p.status === statusFilter),
-  );
-  const catalogRows = h.data.books.filter(
-    (b) => b.provenance !== "demo" && matches(`${b.title} ${b.author}`),
-  );
-  const peopleRows = h.data.profiles.filter((p) =>
-    matches(`${p.display_name} ${p.role} ${p.email || ""}`),
-  );
-  const auditRows = [...(h.data.events || [])]
-    .reverse()
-    .filter((e) => matches(`${e.action} ${e.detail} ${e.actor_id}`));
-  function navigate(next: string) {
-    setTab(next);
-    setSearch("");
-    setStatusFilter("all");
-    setError("");
-  }
+  if (!isTeam(h.profile)) return <Empty title="The publisher workspace" text="Sign in with your Google account. A superadmin gives team members access." href="/account" label="Sign in with Google" />;
+  const can = h.can, superadmin = h.profile?.role === "superadmin";
+  const tabs: Tab[] = [
+    { id: "overview", label: "Overview", text: "Today at a glance.", icon: LayoutDashboard, show: true },
+    { id: "orders", label: "Orders", text: "Every order and its next step.", icon: ShoppingBag, show: can("orders.view") },
+    { id: "payments", label: "QR receipts", text: "Match each transfer to the bank statement before approving.", icon: Receipt, show: can("payments.review") },
+    { id: "books", label: "Books & stock", text: "Titles, prices, covers and stock.", icon: BookOpen, show: can("books.manage") || can("stock.adjust") },
+    { id: "launches", label: "Launches", text: "Preorder campaigns: when they open, close and release.", icon: CalendarDays, show: can("campaigns.manage") },
+    { id: "announcements", label: "Announcements", text: "Banners and pop-ups on the website.", icon: Megaphone, show: can("announcements.manage") },
+    { id: "store", label: "Store & pickup", text: "Open or close the store, pickup point, postage and queue.", icon: StoreIcon, show: can("store.manage") },
+    { id: "reports", label: "Reports", text: "Paid sales by channel, book and day.", icon: BarChart3, show: can("reports.view") },
+    { id: "logs", label: "Activity log", text: "Everything that happened, by whom. Cannot be edited or deleted.", icon: History, show: can("logs.view") },
+    { id: "team", label: "Team & access", text: "Who can do what. Superadmin only.", icon: Users, show: superadmin },
+    { id: "paymentsettings", label: "Payment settings", text: "CHIP gateway and the DuitNow QR backup. Superadmin only.", icon: Wallet, show: superadmin },
+    { id: "telegram", label: "Telegram", text: "One private group, one topic per kind of event. Superadmin only.", icon: Send, show: superadmin },
+  ].filter(t => t.show);
+  const current = tabs.find(t => t.id === tab) || tabs[0];
+  const pendingReceipts = h.data.orders.filter(o => o.payments?.some(p => p.provider === "manual_qr" && p.status === "pending")).length;
+  return <div className="admin-layout">
+    <aside className="admin-sidebar">
+      <span className="eyebrow">PUBLISHER WORKSPACE</span>
+      <div className="workspace-name"><ShieldCheck /><div><b>{h.store?.store_name || "FIXIHUB"}</b><small>{ROLE_LABEL[h.profile!.role]} · {h.store?.store_open ? "Store open" : "Store closed"}</small></div></div>
+      <nav aria-label="Workspace navigation">
+        {tabs.map(t => <button key={t.id} className={current.id === t.id ? "selected" : ""} aria-current={current.id === t.id ? "page" : undefined} onClick={() => setTab(t.id)}>
+          <t.icon size={17} aria-hidden="true" /><span>{t.label}</span>
+          {t.id === "payments" && pendingReceipts > 0 && <span className="count">{pendingReceipts}</span>}
+        </button>)}
+        {can("pos.sell") && <Link href="/pos"><QrCode size={17} /><span>POS (sell)</span></Link>}
+        {can("pickup.release") && <Link href="/pickup"><ScanLine size={17} /><span>Pickup scanner</span></Link>}
+      </nav>
+      <div className="sidebar-bottom"><p>Signed in as {h.profile!.display_name}</p><Link href="/profile">Your account ↗</Link></div>
+    </aside>
+    <section className="admin-content">
+      <div className="admin-heading"><div><span className="eyebrow">{h.profile!.display_name}</span><h1>{current.label}</h1><p>{current.text}</p></div></div>
+      {!h.backendReady && <p className="form-error">Workspace connection unavailable. Reconnect to load current records.</p>}
+      {current.id === "overview" && <Overview go={setTab} open={setOpenOrder} />}
+      {current.id === "orders" && <OrdersTab open={setOpenOrder} />}
+      {current.id === "payments" && <ReceiptsTab />}
+      {current.id === "books" && <BooksTab />}
+      {current.id === "launches" && <LaunchesTab />}
+      {current.id === "announcements" && <AnnouncementsTab />}
+      {current.id === "store" && <StoreTab />}
+      {current.id === "reports" && <ReportsTab />}
+      {current.id === "logs" && <LogsTab />}
+      {current.id === "team" && <TeamTab />}
+      {current.id === "paymentsettings" && <PaymentSettingsTab />}
+      {current.id === "telegram" && <TelegramTab />}
+    </section>
+    {openOrder && <OrderModal id={openOrder} onClose={() => setOpenOrder(null)} />}
+  </div>;
+}
 
-  const table = (orders: Order[]) => (
-    <div className="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Order / customer</th>
-            <th>Copies</th>
-            <th>Total</th>
-            <th>Status</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {orders.map((o) => (
-            <tr key={o.id}>
-              <td data-label="Order / customer">
-                <b>#{o.id.slice(0, 8).toUpperCase()}</b>
-                <small>{o.customer_name}</small>
-              </td>
-              <td data-label="Copies">
-                {o.items.reduce((n, i) => n + i.quantity, 0)}
-              </td>
-              <td data-label="Total">
-                {money(o.book_total + o.shipping_total)}
-              </td>
-              <td data-label="Status">
-                <Status value={o.status} />
-              </td>
-              <td data-label="Action">
-                <button className="text-link" onClick={() => openOrder(o)}>
-                  Manage order
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {!orders.length && (
-        <p className="workspace-empty">
-          No matching orders. New reservations will appear here.
-        </p>
-      )}
+// ------------------------------------------------------------------ OVERVIEW
+function Overview({ go, open }: { go: (t: string) => void; open: (id: string) => void }) {
+  const h = useHub();
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kuala_Lumpur" });
+  const isToday = (s?: string | null) => !!s && new Date(s).toLocaleDateString("en-CA", { timeZone: "Asia/Kuala_Lumpur" }) === today;
+  const o = h.data.orders;
+  const paidToday = o.filter(x => isToday(x.paid_at) && PAID.includes(x.status));
+  const stats: [string, string, string?][] = h.can("orders.view") ? [
+    [String(paidToday.length), "Paid orders today"],
+    [money(paidToday.reduce((s, x) => s + total(x), 0)), "Paid today"],
+    [String(o.filter(x => x.status === "pending_payment").length), "Awaiting payment"],
+    [String(o.filter(x => x.status === "payment_review").length), "Receipts to verify", "payments"],
+    [String(o.filter(x => x.status === "paid" || x.status === "preparing").length), "To prepare", "orders"],
+    [String(o.filter(x => x.status === "ready_for_pickup").length), "Waiting for pickup", "orders"],
+    [String(o.filter(x => x.status === "refund_requested" || x.refund_due || x.status === "payment_issue").length), "Refunds to handle", "orders"],
+  ] : [];
+  const low = h.data.books.filter(b => b.active && b.sale_mode === "sale" && b.stock <= 5);
+  return <>
+    <div className="quick-actions">
+      {h.can("pos.sell") && <Link className="button primary" href="/pos"><QrCode size={17} /> Open POS</Link>}
+      {h.can("pickup.release") && <Link className="button secondary" href="/pickup"><ScanLine size={17} /> Scan pickup QR</Link>}
+      {h.can("store.manage") && <button className="button secondary" onClick={() => go("store")}><StoreIcon size={17} /> Store is {h.store?.store_open ? "OPEN" : "CLOSED"}</button>}
     </div>
-  );
-  return (
-    <div className="admin-layout">
-      <aside className="admin-sidebar">
-        <span className="eyebrow">PUBLISHER WORKSPACE</span>
-        <div className="workspace-name">
-          <ShieldCheck />
-          <div>
-            <b>FIXIHUB</b>
-            <small>{h.profile?.role} · Live</small>
-          </div>
-        </div>
-        <nav aria-label="Workspace navigation">
-          {tabs.map((t) => (
-            <button
-              key={t}
-              className={tab === t ? "selected" : ""}
-              aria-current={tab === t ? "page" : undefined}
-              onClick={() => navigate(t)}
-            >
-              {(() => {
-                const Icon = tabIcons[t as keyof typeof tabIcons];
-                return <Icon size={17} aria-hidden="true" />;
-              })()}
-              <span>{tabLabels[t]}</span>
-              {t === "payments" && pending.length > 0 && (
-                <span className="count">{pending.length}</span>
-              )}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <p>
-            Website preorders only.
-            <br />
-            1,000 copies. No reprint.
-          </p>
-          <a href="/account">Your account ↗</a>
-        </div>
-      </aside>
-      <section className="admin-content">
-        <div className="admin-heading">
-          <div>
-            <span className="eyebrow">{h.profile?.display_name}</span>
-            <h1>{tabLabels[tab]}</h1>
-            <p>{descriptions[tab]}</p>
-          </div>
-          {tab === "reports" && can(h.profile, "reports") && (
-            <button className="button secondary" onClick={exportReport}>
-              <Download size={16} /> Export orders
-            </button>
-          )}
-        </div>
-        <div className="workspace-mode">
-          <span className="workspace-dot" />
-          {h.backendReady ? "Live workspace" : "Workspace connection unavailable"}<span>{h.backendReady ? "Shared Supabase records" : "Reconnect to load current records"} · {h.commerceAvailable ? "Preorders open" : "Preorders closed"}</span>
-        </div>
-        {["orders", "payments", "catalog", "people", "audit"].includes(tab) && (
-          <div className="workspace-toolbar">
-            <label>
-              Search {tabLabels[tab].toLowerCase()}
-              <input
-                type="search"
-                aria-label={`Search ${tab === "orders" ? "orders" : tabLabels[tab].toLowerCase()}`}
-                placeholder={
-                  tab === "orders"
-                    ? "Order, customer or status"
-                    : "Search this workspace"
-                }
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
-            {["orders", "payments"].includes(tab) && (
-              <label>
-                Status
-                <select
-                  aria-label="Filter workspace status"
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                >
-                  <option value="all">All statuses</option>
-                  {(tab === "payments"
-                    ? ["pending", "verified", "rejected"]
-                    : [
-                        "awaiting_payment",
-                        "payment_review",
-                        "payment_issue",
-                        "confirmed",
-                        "preparing",
-                        "refund_requested",
-                        "refunded",
-                        "cancelled",
-                        "expired",
-                      ]
-                  ).map((value) => (
-                    <option key={value} value={value}>
-                      {value.replaceAll("_", " ")}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
-        )}
-        {error && !accessChange && !order && !payment && !book && !campaign && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-        {(tab === "overview" || tab === "reports") && (
-          <>
-            <div className="stats-grid">
-              {[
-                [
-                  String(Math.max(0, CAPACITY - (c?.reserved || 0))),
-                  "Copies available",
-                  "Live inventory",
-                ],
-                [
-                  String(c?.reserved || 0),
-                  "Copies reserved",
-                  "Includes unpaid and review holds",
-                ],
-                [
-                  String(pending.length),
-                  "Receipts to review",
-                  "Protected from unpaid expiry",
-                ],
-                [
-                  manager
-                    ? money(collected - refunded)
-                    : String(
-                        h.data.orders.filter((o) => o.status === "confirmed")
-                          .length,
-                      ),
-                  manager ? "Net verified payments" : "Confirmed preorders",
-                  manager ? "Less recorded refunds" : "Awaiting publication",
-                ],
-              ].map(([value, label, sub], i) => (
-                <div
-                  key={label}
-                  className={`stat-card ${i === 0 ? "accent" : ""}`}
-                >
-                  <span>{label}</span>
-                  <strong>{value}</strong>
-                  <small>{sub}</small>
-                </div>
-              ))}
-            </div>
-            <div className="preview-notice">
-              <ClockIcon />
-              <p>
-                Shared orders and receipts. Verify each transfer against bank records before approval. Refund actions record a refund you have completed separately.
-              </p>
-            </div>
-            {tab === "overview" && (
-              <>
-                <div className="workspace-actions">
-                  <button onClick={() => navigate("payments")}>
-                    <Receipt size={20} />
-                    <span>
-                      <b>{pending.length} receipts awaiting review</b>
-                      <small>Check transfers and resolve corrections</small>
-                    </span>
-                    <ArrowUpRight size={17} />
-                  </button>
-                  <button onClick={() => navigate("orders")}>
-                    <ShoppingBag size={20} />
-                    <span>
-                      <b>
-                        {
-                          h.data.orders.filter(
-                            (o) => o.status === "refund_requested",
-                          ).length
-                        }{" "}
-                        refund requests
-                      </b>
-                      <small>Review customer requests and order progress</small>
-                    </span>
-                    <ArrowUpRight size={17} />
-                  </button>
-                </div>
-                <div className="panel table-panel">
-                  <div className="panel-title">
-                    <h2>Recent orders</h2>
-                    <button
-                      className="text-link"
-                      onClick={() => navigate("orders")}
-                    >
-                      View all orders
-                    </button>
-                  </div>
-                  {table(
-                    [...h.data.orders]
-                      .sort(
-                        (a, b) =>
-                          Date.parse(b.created_at) - Date.parse(a.created_at),
-                      )
-                      .slice(0, 8),
-                  )}
-                </div>
-              </>
-            )}
-            {tab === "reports" && (
-              <div className="panel">
-                <h2>Payments and commitments</h2>
-                <div className="summary-line">
-                  <span>Gross approved payments</span>
-                  <b>{money(collected)}</b>
-                </div>
-                <div className="summary-line">
-                  <span>Recorded refunds</span>
-                  <b>{money(refunded)}</b>
-                </div>
-                <div className="summary-line">
-                  <span>Active order value (including unpaid)</span>
-                  <b>
-                    {money(
-                      h.data.orders
-                        .filter(holdsInventory)
-                        .reduce(
-                          (n, o) => n + o.book_total + o.shipping_total,
-                          0,
-                        ),
-                    )}
-                  </b>
-                </div>
-                <p className="fineprint">
-                  An order reservation is not revenue. Refund requests remain
-                  commitments until an admin records the completed refund.
-                </p>
-              </div>
-            )}
-          </>
-        )}
-        {tab === "orders" && (
-          <div className="panel table-panel">
-            <div className="panel-title">
-              <h2>Website orders</h2>
-            </div>
-            {table(filtered)}
-          </div>
-        )}
-        {tab === "payments" && (
-          <div className="panel table-panel">
-            <div className="panel-title">
-              <h2>Receipt queue</h2>
-              <span>{pending.length} pending</span>
-            </div>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Order</th>
-                    <th>Transfer reference</th>
-                    <th>Amount</th>
-                    <th>Status</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...paymentRows]
-                    .sort(
-                      (a, b) =>
-                        Number(b.status === "pending") -
-                          Number(a.status === "pending") ||
-                        Date.parse(b.created_at) - Date.parse(a.created_at),
-                    )
-                    .map((p) => (
-                      <tr key={p.id}>
-                        <td data-label="Order">
-                          #{p.order_id.slice(0, 8).toUpperCase()}
-                        </td>
-                        <td data-label="Transfer reference">{p.reference}</td>
-                        <td data-label="Amount">{money(p.amount)}</td>
-                        <td data-label="Status">
-                          <Status value={p.status} />
-                        </td>
-                        <td data-label="Action">
-                          <button
-                            className="text-link"
-                            onClick={() => openPayment(p)}
-                          >
-                            {p.status === "pending"
-                              ? "Review receipt"
-                              : "View decision"}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-              {!paymentRows.length && (
-                <p className="workspace-empty">
-                  No matching receipts. Customers submit evidence from My
-                  orders.
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-        {tab === "catalog" && manager && (
-          <div className="panel table-panel">
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Book</th>
-                    <th>Availability</th>
-                    <th>Visibility</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {catalogRows.map((b) => (
-                    <tr key={b.id}>
-                      <td data-label="Book">
-                        <div className="workspace-book">
-                          <BookCover book={b} small />
-                          <div>
-                            <b>{b.title}</b>
-                            <small>{b.author}</small>
-                          </div>
-                        </div>
-                      </td>
-                      <td data-label="Availability">
-                        {b.sale_mode === "preorder"
-                          ? "KACAU preorder · RM30"
-                          : "Catalog only"}
-                      </td>
-                      <td data-label="Visibility">
-                        {b.active ? "Visible" : "Hidden"}
-                      </td>
-                      <td data-label="Action">
-                        <button
-                          className="text-link"
-                          onClick={() => {
-                            setBook({ ...b });
-                            setError("");
-                          }}
-                        >
-                          Edit book
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {!catalogRows.length && (
-              <p className="workspace-empty">No matching books.</p>
-            )}
-            <p className="fineprint padded">
-              Only KACAU can be purchased. The edition price and 1,000-copy
-              ceiling are fixed for this launch.
-            </p>
-          </div>
-        )}
-        {tab === "campaigns" && manager && !c && (
-          <p className="workspace-empty">
-            The launch campaign is unavailable. No schedule changes can be made.
-          </p>
-        )}
-        {tab === "campaigns" && manager && c && (
-          <div className="panel">
-            <Status value={c.active ? "active" : "paused"} />
-            <h2 className="spaced">{c.title}</h2>
-            <progress
-              value={c.reserved}
-              max={CAPACITY}
-              aria-label="Reserved copies"
-            />
-            <div className="summary-line">
-              <span>Reserved / print run</span>
-              <b>
-                {c.reserved} / {CAPACITY}
-              </b>
-            </div>
-            <p>
-              Opens:{" "}
-              {new Date(c.opens_at).toLocaleString("en-MY", {
-                timeZone: "Asia/Kuala_Lumpur",
-              })}{" "}
-              MYT
-            </p>
-            <p>
-              Closes:{" "}
-              {new Date(c.closes_at).toLocaleString("en-MY", {
-                timeZone: "Asia/Kuala_Lumpur",
-              })}{" "}
-              MYT
-            </p>
-            <div className="button-row">
-              <button
-                className="button secondary"
-                onClick={() => {
-                  setCampaign({ ...c });
-                  setError("");
-                }}
-              >
-                Edit preorder schedule
-              </button>
-              <button
-                disabled={busy}
-                className="button primary"
-                onClick={() =>
-                  act(() => h.saveCampaign({ ...c, active: !c.active }))
-                }
-              >
-                {c.active ? <Pause size={16} /> : <Play size={16} />}
-                {c.active ? "Pause new preorders" : "Resume preorders"}
-              </button>
-            </div>
-            <p className="fineprint">
-              Pausing prevents new reservations. Existing customers can still
-              submit eligible receipts. Publication remains 1 November 2026.
-            </p>
-          </div>
-        )}
-        {tab === "people" && manager && (
-          <div className="panel">
-            <p>
-              Real Google accounts appear here after their first sign-in. Admins manage customer/staff roles; superadmins manage elevated roles.
-            </p>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Account</th>
-                    <th>Role</th>
-                    <th>Access</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {peopleRows.map((p) => {
-                    const editable =
-                      p.id !== h.profile?.id &&
-                      (security || ["staff", "customer"].includes(p.role));
-                    return (
-                      <tr key={p.id}>
-                        <td data-label="Account">
-                          <b>{p.display_name}</b>
-                          <small>
-                            {p.active === false ? "Inactive" : "Active"}
-                            {p.id === h.profile?.id ? " · Your account" : ""}
-                          </small>
-                        </td>
-                        <td data-label="Role">
-                          <select
-                            aria-label={`Role for ${p.display_name}`}
-                            disabled={!editable || busy}
-                            value={p.role}
-                            onChange={(e) =>
-                              setAccessChange({
-                                profile: p,
-                                role: e.target.value as Profile["role"],
-                                active: p.active !== false,
-                              })
-                            }
-                          >
-                            {(security
-                              ? ["customer", "staff", "admin", "superadmin"]
-                              : [
-                                  "customer",
-                                  "staff",
-                                  ...(!["customer", "staff"].includes(p.role)
-                                    ? [p.role]
-                                    : []),
-                                ]
-                            ).map((r) => (
-                              <option key={r}>{r}</option>
-                            ))}
-                          </select>
-                        </td>
-                        <td data-label="Access">
-                          <button
-                            className="text-link"
-                            disabled={!editable || busy}
-                            onClick={() =>
-                              setAccessChange({
-                                profile: p,
-                                role: p.role,
-                                active: p.active === false,
-                              })
-                            }
-                          >
-                            {p.active === false ? "Reactivate" : "Deactivate"}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {!peopleRows.length && (
-              <p className="workspace-empty">No matching accounts.</p>
-            )}
-          </div>
-        )}
-        {tab === "audit" && manager && (
-          <div className="panel">
-            <ol className="order-timeline">
-              {auditRows.map((e) => (
-                <li key={e.id}>
-                  <span>
-                    {new Date(e.created_at).toLocaleString("en-MY", {
-                      timeZone: "Asia/Kuala_Lumpur",
-                    })}{" "}
-                    ·{" "}
-                    {h.data.profiles.find((p) => p.id === e.actor_id)
-                      ?.display_name || e.actor_id}
-                  </span>
-                  <strong>{e.action}</strong>
-                  <p>{e.detail}</p>
-                </li>
-              ))}
-            </ol>
-            {!auditRows.length && (
-              <p className="workspace-empty">No matching activity.</p>
-            )}
-          </div>
-        )}
-        {tab === "security" && security && <PaymentSettings />}
-        {tab === "security" && security && (
-          <div className="panel">
-            <h2>Launch controls</h2>
-            <div className="summary-line">
-              <span>Authentication</span>
-              <b>Google via Supabase</b>
-            </div>
-            <div className="summary-line">
-              <span>Payment destination</span>
-              <b>{h.payment?.payee || "Not configured"}</b>
-            </div>
-            <div className="summary-line">
-              <span>Tracking</span>
-              <b>Deferred</b>
-            </div>
-            <div className="summary-line">
-              <span>Live website checkout</span>
-              <b>{h.commerceAvailable ? "Open" : "Closed"}</b>
-            </div>
-            <p className="fineprint">
-              Configure the merchant QR and bank details above, then set the opening window in Campaigns. Checkout requires the database, receipt server and merchant payment details to be ready.
-            </p>
-            <div className="summary-line"><span>Shared database</span><b>{h.backendReady ? "Connected" : "Unavailable"}</b></div>
-            <div className="summary-line"><span>Receipt verification server</span><b>{h.receiptServerReady ? "Configured" : "Server key required"}</b></div>
-            <div className="summary-line"><span>Merchant QR and payee</span><b>{h.payment?.qr_url && h.payment?.payee ? "Configured" : "Upload QR and save bank details"}</b></div>
-            <h3 className="spaced">Role boundaries</h3>
-            <div className="workspace-role-grid">
-              <div>
-                <b>Staff</b>
-                <p>
-                  Review receipts and manage order progress. No catalog, finance
-                  exports or access management.
-                </p>
-              </div>
-              <div>
-                <b>Admin</b>
-                <p>
-                  Manage catalog, campaigns, refunds and customer/staff access.
-                  Cannot appoint administrators.
-                </p>
-              </div>
-              <div>
-                <b>Superadmin</b>
-                <p>
-                  Govern elevated access and launch readiness. Own access and
-                  the last superadmin remain protected.
-                </p>
-              </div>
-            </div>
-            <h3 className="spaced">Access changes</h3>
-            {!(h.data.events || []).some(
-              (event) => event.action === "access.updated",
-            ) && <p className="workspace-empty">No access changes recorded.</p>}
-            {(h.data.events || [])
-              .filter((e) => e.action === "access.updated")
-              .map((e) => (
-                <p key={e.id}>{e.detail}</p>
-              ))}
-          </div>
-        )}
-      </section>
-      {accessChange && (
-        <Modal
-          title="Confirm access change"
-          onClose={() => !busy && setAccessChange(null)}
-        >
-          <p>
-            <strong>{accessChange.profile.display_name}</strong>
-          </p>
-          <div className="summary-line">
-            <span>Role</span>
-            <b>
-              {accessChange.profile.role} → {accessChange.role}
-            </b>
-          </div>
-          <div className="summary-line">
-            <span>Account access</span>
-            <b>{accessChange.active ? "Active" : "Deactivated"}</b>
-          </div>
-          <p className="fineprint">
-            This changes the account’s workspace permissions and records an
-            audit event. Your own access and the last active superadmin are
-            protected.
-          </p>
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="button-row">
-            <button
-              className="button secondary"
-              disabled={busy}
-              onClick={() => setAccessChange(null)}
-            >
-              Keep current access
-            </button>
-            <button
-              className="button primary"
-              disabled={busy}
-              onClick={() =>
-                act(
-                  () =>
-                    h.changeRole(
-                      accessChange.profile.id,
-                      accessChange.role,
-                      accessChange.active,
-                    ),
-                  () => setAccessChange(null),
-                )
-              }
-            >
-              Confirm access change
-            </button>
-          </div>
-        </Modal>
-      )}
-      {book && (
-        <Modal
-          title="Edit catalog entry"
-          onClose={() => !busy && setBook(null)}
-        >
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              act(
-                () => h.saveBook(book),
-                () => setBook(null),
-              );
-            }}
-          >
-            <label>
-              Title
-              <input
-                required
-                maxLength={160}
-                value={book.title}
-                onChange={(e) => setBook({ ...book, title: e.target.value })}
-              />
-            </label>
-            <label>
-              Author
-              <input
-                required
-                maxLength={100}
-                value={book.author}
-                onChange={(e) => setBook({ ...book, author: e.target.value })}
-              />
-            </label>
-            <label>
-              Description
-              <textarea
-                required
-                maxLength={3000}
-                value={book.description}
-                onChange={(e) =>
-                  setBook({ ...book, description: e.target.value })
-                }
-              />
-            </label>
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={book.active}
-                onChange={(e) => setBook({ ...book, active: e.target.checked })}
-              />
-              Visible in catalog
-            </label>
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            )}
-            <button className="button primary wide" disabled={busy}>
-              Save book
-            </button>
-          </form>
-        </Modal>
-      )}
-      {campaign && (
-        <Modal
-          title="Preview campaign schedule"
-          onClose={() => !busy && setCampaign(null)}
-        >
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              act(
-                () => h.saveCampaign(campaign),
-                () => setCampaign(null),
-              );
-            }}
-          >
-            <p>
-              All inputs use Malaysia time (UTC+08:00). Saving changes updates the live preorder window.
-            </p>
-            {(["opens_at", "closes_at"] as const).map((key) => (
-              <label key={key}>
-                {key === "opens_at"
-                  ? "Opens (Malaysia time)"
-                  : "Closes (Malaysia time)"}
-                <input
-                  type="datetime-local"
-                  required
-                  value={localInput(campaign[key])}
-                  onChange={(e) => {
-                    if (e.target.value)
-                      setCampaign({
-                        ...campaign,
-                        [key]: new Date(
-                          `${e.target.value}:00+08:00`,
-                        ).toISOString(),
-                      });
-                  }}
-                />
-              </label>
-            ))}
-            <p>Print run: 1,000. Expected publication: 1 November 2026.</p>
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            )}
-            <button className="button primary wide" disabled={busy}>
-              Save schedule
-            </button>
-          </form>
-        </Modal>
-      )}
-      {payment && (
-        <Modal
-          title="Payment verification"
-          onClose={() => {
-            if (!busy) {
-              setPayment(null);
-              setReceiptUrl("");
-            }
-          }}
-        >
-          <div className="summary-line">
-            <span>Order #{payment.order_id.slice(0, 8).toUpperCase()}</span>
-            <strong>{money(payment.amount)}</strong>
-          </div>
-          <p>Reference: {payment.reference}</p>
-          <Status value={payment.status} />
-          {receiptUrl ? (
-            <a
-              className="button secondary"
-              href={receiptUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Open receipt
-            </a>
-          ) : (
-            <button
-              className="button secondary"
-              disabled={busy}
-              onClick={() =>
-                act(async () =>
-                  setReceiptUrl(await h.receipt(payment.receipt_path)),
-                )
-              }
-            >
-              Load private receipt
-            </button>
-          )}
-          {payment.status === "pending" &&
-            h.data.orders.find((o) => o.id === payment.order_id)
-              ?.customer_id === h.profile?.id && (
-              <p className="form-error">
-                Another staff member must review your own payment.
-              </p>
-            )}
-          {payment.status === "pending" ? (
-            <>
-              <p>
-                Compare the transfer against the merchant bank record. A receipt
-                alone does not confirm funds.
-              </p>
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={(e) => setChecked(e.target.checked)}
-                />
-                I checked the payee, amount and reference against the bank
-                record before approving.
-              </label>
-              <label>
-                Decision note / rejection reason
-                <textarea
-                  maxLength={500}
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                />
-              </label>
-              <div className="button-row">
-                <button
-                  disabled={
-                    busy ||
-                    note.trim().length < 3 ||
-                    h.data.orders.find((o) => o.id === payment.order_id)
-                      ?.customer_id === h.profile?.id
-                  }
-                  className="button secondary"
-                  onClick={() =>
-                    act(
-                      () => h.review(payment.id, false, note),
-                      () => {
-                        setPayment(null);
-                        setReceiptUrl("");
-                      },
-                    )
-                  }
-                >
-                  <X size={16} />
-                  Reject receipt
-                </button>
-                <button
-                  disabled={
-                    busy ||
-                    !checked ||
-                    !receiptUrl ||
-                    h.data.orders.find((o) => o.id === payment.order_id)?.status === "payment_issue" ||
-                    note.trim().length < 3 ||
-                    h.data.orders.find((o) => o.id === payment.order_id)
-                      ?.customer_id === h.profile?.id
-                  }
-                  className="button primary"
-                  onClick={() =>
-                    act(
-                      () => h.review(payment.id, true, note),
-                      () => {
-                        setPayment(null);
-                        setReceiptUrl("");
-                      },
-                    )
-                  }
-                >
-                  <Check size={16} />
-                  Approve payment
-                </button>
-              </div>
-            </>
-          ) : (
-            <p>{payment.note}</p>
-          )}
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-        </Modal>
-      )}
-      {order && (
-        <Modal
-          title={`Order #${order.id.slice(0, 8).toUpperCase()}`}
-          onClose={() => !busy && setOrder(null)}
-        >
-          <Status value={order.status} />
-          <h3 className="spaced">{order.customer_name}</h3>
-          <p>
-            {order.address}
-            <br />
-            {order.phone} · {order.email}
-          </p>
-          {order.items.map((i) => (
-            <p key={i.book_id}>
-              {i.quantity} × {i.title}
-            </p>
-          ))}
-          <p>Total: {money(order.book_total + order.shipping_total)}</p>
-          <label>
-            Update reason / refund transaction reference
-            <textarea
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              maxLength={500}
-            />
-          </label>
-          <div className="button-row">
-            {order.status === "awaiting_payment" && (
-              <button
-                className="button secondary"
-                disabled={busy}
-                onClick={() =>
-                  act(
-                    () => h.transition(order.id, "cancel", note),
-                    () => setOrder(null),
-                  )
-                }
-              >
-                Cancel unpaid order
-              </button>
-            )}
-            {order.status === "confirmed" && (
-              <button
-                className="button primary"
-                disabled={busy}
-                onClick={() =>
-                  act(
-                    () => h.transition(order.id, "prepare", note),
-                    () => setOrder(null),
-                  )
-                }
-              >
-                Mark as preparing
-              </button>
-            )}
-            {["confirmed", "preparing"].includes(order.status) && (
-              <button
-                className="button secondary"
-                disabled={busy}
-                onClick={() =>
-                  act(
-                    () => h.transition(order.id, "request_refund", note),
-                    () => setOrder(null),
-                  )
-                }
-              >
-                Request refund review
-              </button>
-            )}
-            {["refund_requested", "payment_issue"].includes(order.status) && manager && (
-              <button
-                className="button primary"
-                disabled={busy}
-                onClick={() =>
-                  act(
-                    () => h.transition(order.id, "refund", note),
-                    () => setOrder(null),
-                  )
-                }
-              >
-                Record completed refund
-              </button>
-            )}
-          </div>
-          {["refund_requested", "payment_issue"].includes(order.status) && (
-            <p className="fineprint">
-              Only record completion after the manual refund has been sent.
-              Include its reference. Recording a refund does not transfer funds; complete it through your bank first.
-            </p>
-          )}
-          <p className="fineprint">
-            Preparation is blocked before expected publication. Tracking is
-            deferred.
-          </p>
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-        </Modal>
-      )}
+    {!!stats.length && <div className="stats-grid">{stats.map(([v, l, t]) => <button key={l} className="stat" onClick={() => t && go(t)} disabled={!t}><strong>{v}</strong><span>{l}</span></button>)}</div>}
+    {!!low.length && (h.can("stock.adjust") || h.can("books.manage")) && <div className="panel"><h2>Low stock</h2>
+      <ul className="plain-list">{low.map(b => <li key={b.id}>{b.title}: <b>{b.stock}</b> left</li>)}</ul>
+      <button className="text-link" onClick={() => go("books")}>Adjust stock →</button></div>}
+    {h.can("orders.view") && <div className="panel table-panel"><div className="panel-title"><h2>Latest paid orders</h2></div>
+      <OrderTable orders={o.filter(x => PAID.includes(x.status)).slice(0, 8)} open={open} /></div>}
+    {!h.can("orders.view") && <div className="panel"><p>Your access: {PERMISSION_GROUPS.flatMap(g => g.items).filter(([k]) => h.can(k)).map(([, l]) => l).join(", ") || "none yet"}. Ask a superadmin if you need more.</p></div>}
+  </>;
+}
+
+// ------------------------------------------------------------------ ORDERS
+function OrderTable({ orders, open }: { orders: Order[]; open: (id: string) => void }) {
+  return <div className="table-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Get it</th><th>Status</th><th /></tr></thead>
+    <tbody>{orders.map(o => <tr key={o.id}>
+      <td data-label="Order"><b>{ref(o)}</b><br /><small>{myt(o.created_at)}{o.channel === "pos" ? " · POS" : ""}</small></td>
+      <td data-label="Customer">{o.customer_name}<br /><small>{o.phone}</small></td>
+      <td data-label="Items">{o.items.map(i => `${i.quantity}× ${i.title}`).join(", ")}</td>
+      <td data-label="Total">{money(total(o))}</td>
+      <td data-label="Get it">{o.fulfilment === "pickup" ? "Pickup" : o.fulfilment === "shipping" ? `Post · ${o.region}` : "Counter"}</td>
+      <td data-label="Status"><StatusPill value={o.status} />{o.refund_due && <small className="warn"> refund due</small>}</td>
+      <td><button className="text-link" onClick={() => open(o.id)}>Open</button></td>
+    </tr>)}</tbody></table>{!orders.length && <p className="workspace-empty">No orders here.</p>}</div>;
+}
+function OrdersTab({ open }: { open: (id: string) => void }) {
+  const h = useHub();
+  const [search, setSearch] = useState(""), [status, setStatus] = useState("active"), [how, setHow] = useState("all");
+  const active = ["pending_payment", "payment_review", "paid", "preparing", "ready_for_pickup", "shipped", "refund_requested", "payment_issue"];
+  const list = h.data.orders.filter(o =>
+    `${ref(o)} ${o.customer_name} ${o.email} ${o.phone} ${o.items.map(i => i.title).join(" ")}`.toLowerCase().includes(search.trim().toLowerCase())
+    && (status === "all" || (status === "active" ? active.includes(o.status) || o.refund_due : o.status === status))
+    && (how === "all" || o.fulfilment === how));
+  return <div className="panel table-panel">
+    <div className="workspace-toolbar">
+      <label>Search<input type="search" placeholder="FX-1001, name, phone, book" value={search} onChange={e => setSearch(e.target.value)} /></label>
+      <label>Status<select value={status} onChange={e => setStatus(e.target.value)}><option value="active">Needs attention</option><option value="all">All</option>
+        {Object.entries(STATUS_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+      <label>Fulfilment<select value={how} onChange={e => setHow(e.target.value)}><option value="all">All</option><option value="pickup">Pickup</option><option value="shipping">Post</option><option value="counter">POS counter</option></select></label>
+      {h.can("reports.view") && <button className="button secondary" onClick={() => download("fixihub-orders.csv", [["Order", "Created", "Channel", "Customer", "Email", "Phone", "Items", "Books", "Postage", "Total", "Fulfilment", "Region", "Address", "Status", "Paid via", "Paid at", "Tracking"],
+        ...list.map(o => [ref(o), o.created_at, o.channel, o.customer_name, o.email, o.phone, o.items.map(i => `${i.quantity}x ${i.title}`).join("; "), o.book_total, o.shipping_total, total(o), o.fulfilment, o.region, o.address, o.status, o.payment_method, o.paid_at, o.tracking_number])])}><Download size={16} /> CSV</button>}
     </div>
-  );
+    <OrderTable orders={list} open={open} />
+  </div>;
 }
-function ClockIcon() {
-  return <ShieldCheck size={20} />;
+
+function OrderModal({ id, onClose }: { id: string; onClose: () => void }) {
+  const h = useHub();
+  const o = h.data.orders.find(x => x.id === id);
+  const [note, setNote] = useState(""), [tracking, setTracking] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [history, setHistory] = useState<AuditEntry[] | null>(null);
+  useEffect(() => { if (h.can("logs.view")) hubCall<AuditEntry[]>("logs.list", { entity_id: id, limit: 100 }).then(setHistory).catch(() => setHistory([])); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!o) return <Modal title="Order" onClose={onClose}><p>This order is not in your view.</p></Modal>;
+  async function run(action: Parameters<typeof h.transition>[1], need = true) {
+    if (need && note.trim().length < 3) return setError("Write a short note (what you did or why).");
+    setBusy(true); setError("");
+    try { await h.transition(o!.id, action, note.trim() || action, tracking); setNote(""); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  const fulfil = h.can("orders.fulfil");
+  return <Modal title={`${ref(o)} · ${STATUS_LABEL[o.status]}`} onClose={onClose}>
+    <div className="order-detail">
+      <p><b>{o.customer_name}</b> · {o.email} · {o.phone}</p>
+      <p>{o.channel === "pos" ? "POS sale at counter" : o.fulfilment === "pickup" ? "Pickup in store" : `Post to: ${o.address} (${o.region})`}</p>
+      <ul className="plain-list">{o.items.map(i => <li key={i.book_id}>{i.quantity}× {i.title} · {money(i.unit_price * i.quantity)}{i.sale_mode === "preorder" ? " · preorder" : ""}</li>)}</ul>
+      <p>Books {money(o.book_total)} + {o.fulfilment === "shipping" ? "postage" : "pickup"} {money(o.shipping_total)} = <b>{money(total(o))}</b></p>
+      <p className="fineprint">Created {myt(o.created_at)}{o.paid_at ? ` · paid ${myt(o.paid_at)} via ${o.payment_method === "chip" ? "CHIP" : "DuitNow QR"}` : ""}{o.picked_up_at ? ` · collected ${myt(o.picked_up_at)}` : ""}{o.tracking_number ? ` · tracking ${o.tracking_number}` : ""}</p>
+      {o.cancel_reason && <p className="order-message">Reason: {o.cancel_reason}</p>}
+      {!!o.payments?.length && <><h3>Payments</h3><ul className="plain-list">{o.payments.map(p => <li key={p.id}>{p.provider === "chip" ? "CHIP" : "DuitNow QR"} · {money(p.amount)} · {p.status}{p.is_test ? " (TEST)" : ""}{p.reference ? ` · ref ${p.reference}` : ""}{p.note ? ` · ${p.note}` : ""}</li>)}</ul></>}
+      <label>Note for the log (required)<input value={note} onChange={e => setNote(e.target.value)} maxLength={500} placeholder="e.g. Packed by Aisya / Refunded via CHIP portal" /></label>
+      {fulfil && o.fulfilment === "shipping" && ["paid", "preparing"].includes(o.status) && <label>Tracking number<input value={tracking} onChange={e => setTracking(e.target.value)} maxLength={120} /></label>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="button-row">
+        {fulfil && o.status === "paid" && <button className="button secondary" disabled={busy} onClick={() => run("prepare")}>Mark preparing</button>}
+        {fulfil && o.fulfilment === "pickup" && ["paid", "preparing"].includes(o.status) && <button className="button primary" disabled={busy} onClick={() => run("ready")}>Ready for pickup</button>}
+        {fulfil && o.fulfilment === "shipping" && ["paid", "preparing"].includes(o.status) && <button className="button primary" disabled={busy} onClick={() => run("ship")}>Mark shipped</button>}
+        {fulfil && o.status === "shipped" && <button className="button secondary" disabled={busy} onClick={() => run("complete")}>Mark delivered</button>}
+        {h.can("orders.cancel") && ["pending_payment", "payment_review", "paid", "preparing", "ready_for_pickup"].includes(o.status) && <button className="button danger" disabled={busy} onClick={() => run("cancel")}>Cancel order{o.status !== "pending_payment" ? " (refund due)" : ""}</button>}
+        {h.can("refunds.issue") && (o.status === "refund_requested" || o.status === "payment_issue" || (o.status === "cancelled" && o.refund_due)) && <button className="button danger" disabled={busy} onClick={() => run("refund")}>Refund done</button>}
+      </div>
+      {o.refund_due || o.status === "refund_requested" ? <p className="fineprint">Refund the money first (CHIP portal → Purchases → Refund, or bank transfer), then press "Refund done" with the reference.</p> : null}
+      {history && <><h3>History</h3><ul className="timeline">{history.map(l => <li key={l.id}><small>{myt(l.at)}</small> <b>{l.actor_name}</b> {l.action}{l.detail ? ` · ${l.detail}` : ""}{l.after?.status ? ` → ${String(l.after.status)}` : ""}</li>)}</ul></>}
+    </div>
+  </Modal>;
 }
+
+// ------------------------------------------------------------------ QR RECEIPTS
+function ReceiptsTab() {
+  const h = useHub();
+  const rows = h.data.orders.flatMap(o => (o.payments || []).filter(p => p.provider === "manual_qr").map(p => ({ p, o })))
+    .sort((a, b) => Number(b.p.status === "pending") - Number(a.p.status === "pending") || Date.parse(b.p.created_at) - Date.parse(a.p.created_at));
+  const [sel, setSel] = useState<{ p: Payment; o: Order } | null>(null);
+  const [url, setUrl] = useState(""), [note, setNote] = useState(""), [checked, setChecked] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  async function decide(approve: boolean) {
+    if (approve && !checked) return setError("Tick that you found the transfer in the bank statement.");
+    setBusy(true); setError("");
+    try { await h.act("payment.review", { id: sel!.p.id, approve, note }, approve ? "Payment approved." : "Receipt rejected."); setSel(null); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  return <div className="panel table-panel">
+    <div className="table-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Reference</th><th>Amount</th><th>Status</th><th /></tr></thead>
+      <tbody>{rows.map(({ p, o }) => <tr key={p.id}><td>{ref(o)}</td><td>{o.customer_name}</td><td>{p.reference}</td><td>{money(p.amount)}</td><td>{p.status}</td>
+        <td><button className="text-link" onClick={async () => { setSel({ p, o }); setNote(""); setChecked(false); setError(""); setUrl(""); try { if (p.receipt_path) setUrl(await h.receipt(p.receipt_path)); } catch (e) { setError((e as Error).message); } }}>
+          {p.status === "pending" ? "Review" : "View"}</button></td></tr>)}</tbody></table>
+      {!rows.length && <p className="workspace-empty">No QR receipts. When CHIP is working, most payments confirm automatically.</p>}</div>
+    {sel && <Modal title={`Receipt · ${ref(sel.o)} · ${money(sel.p.amount)}`} onClose={() => setSel(null)}>
+      {url && (sel.p.receipt_path?.endsWith(".pdf") ? <a className="button secondary" href={url} target="_blank" rel="noreferrer">Open PDF receipt</a> : <img src={url} alt="Customer receipt" className="receipt-preview" />)}
+      <p>Reference: <b>{sel.p.reference}</b> · Customer: {sel.o.customer_name}</p>
+      {sel.p.status === "pending" ? <>
+        <label>What you checked (required)<input value={note} onChange={e => setNote(e.target.value)} placeholder="Found in Maybank statement 14/12, RM55.00" /></label>
+        <label className="checkbox"><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} /> I found this exact amount in the bank account. A screenshot alone is not proof.</label>
+        {error && <p className="form-error">{error}</p>}
+        <div className="button-row"><button className="button primary" disabled={busy} onClick={() => decide(true)}>Approve</button><button className="button danger" disabled={busy} onClick={() => decide(false)}>Reject</button></div>
+      </> : <p>Decision: {sel.p.status} · {sel.p.note}</p>}
+    </Modal>}
+  </div>;
+}
+
+// ------------------------------------------------------------------ REPORTS
+function ReportsTab() {
+  const h = useHub();
+  const [from, setFrom] = useState(""), [to, setTo] = useState("");
+  const paid = h.data.orders.filter(o => PAID.includes(o.status) && o.paid_at && (!from || o.paid_at >= from) && (!to || o.paid_at < to + "T23:59:59"));
+  const sum = (list: Order[]) => list.reduce((s, o) => s + total(o), 0);
+  const byBook = useMemo(() => {
+    const m = new Map<string, { copies: number; amount: number }>();
+    for (const o of paid) for (const i of o.items) { const x = m.get(i.title) || { copies: 0, amount: 0 }; x.copies += i.quantity; x.amount += i.quantity * Number(i.unit_price); m.set(i.title, x); }
+    return [...m.entries()].sort((a, b) => b[1].amount - a[1].amount);
+  }, [paid]);
+  const byDay = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const o of paid) { const d = new Date(o.paid_at!).toLocaleDateString("en-CA", { timeZone: "Asia/Kuala_Lumpur" }); m.set(d, (m.get(d) || 0) + total(o)); }
+    return [...m.entries()].sort();
+  }, [paid]);
+  const refunded = h.data.orders.filter(o => o.status === "refunded");
+  return <>
+    <div className="workspace-toolbar"><label>From<input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>To<input type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
+      <button className="button secondary" onClick={() => download("fixihub-sales-by-book.csv", [["Book", "Copies", "MYR"], ...byBook.map(([t, x]) => [t, x.copies, x.amount.toFixed(2)])])}><Download size={16} /> By book CSV</button>
+      <button className="button secondary" onClick={() => download("fixihub-sales-by-day.csv", [["Date", "MYR"], ...byDay.map(([d, v]) => [d, v.toFixed(2)])])}><Download size={16} /> By day CSV</button></div>
+    <div className="stats-grid">
+      <div className="stat"><strong>{money(sum(paid))}</strong><span>Paid sales ({paid.length} orders)</span></div>
+      <div className="stat"><strong>{money(sum(paid.filter(o => o.channel === "online")))}</strong><span>Online</span></div>
+      <div className="stat"><strong>{money(sum(paid.filter(o => o.channel === "pos")))}</strong><span>POS</span></div>
+      <div className="stat"><strong>{money(sum(paid.filter(o => o.payment_method === "chip")))}</strong><span>Via CHIP</span></div>
+      <div className="stat"><strong>{money(sum(paid.filter(o => o.payment_method === "manual_qr")))}</strong><span>Via DuitNow QR</span></div>
+      <div className="stat"><strong>{money(sum(refunded))}</strong><span>Refunded ({refunded.length})</span></div>
+    </div>
+    <div className="panel table-panel"><div className="panel-title"><h2>By book</h2></div><div className="table-scroll"><table><thead><tr><th>Book</th><th>Copies</th><th>Sales</th></tr></thead>
+      <tbody>{byBook.map(([t, x]) => <tr key={t}><td>{t}</td><td>{x.copies}</td><td>{money(x.amount)}</td></tr>)}</tbody></table></div></div>
+    <div className="panel table-panel"><div className="panel-title"><h2>By day</h2></div><div className="table-scroll"><table><thead><tr><th>Date</th><th>Sales</th></tr></thead>
+      <tbody>{byDay.map(([d, v]) => <tr key={d}><td>{d}</td><td>{money(v)}</td></tr>)}</tbody></table></div></div>
+    <p className="fineprint">Sales count only paid orders (CHIP confirmed or receipt verified). Book amounts exclude postage.</p>
+  </>;
+}
+
+// ------------------------------------------------------------------ ACTIVITY LOG
+function LogsTab() {
+  const [rows, setRows] = useState<AuditEntry[]>([]), [busy, setBusy] = useState(false), [more, setMore] = useState(true), [error, setError] = useState("");
+  const [f, setF] = useState({ action: "", outcome: "", from: "", to: "" });
+  async function load(reset: boolean) {
+    setBusy(true); setError("");
+    try {
+      const next = await hubCall<AuditEntry[]>("logs.list", { ...f, from: f.from ? f.from + "T00:00:00+08:00" : "", to: f.to ? f.to + "T23:59:59+08:00" : "", limit: 200, offset: reset ? 0 : rows.length });
+      setRows(reset ? next : [...rows, ...next]); setMore(next.length === 200);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+  useEffect(() => { void load(true); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const change = (l: AuditEntry) => l.after ? Object.keys(l.after).slice(0, 6).map(k => `${k}: ${l.before && k in l.before ? short(l.before[k]) + " → " : ""}${short(l.after![k])}`).join(" · ") : "";
+  return <div className="panel table-panel">
+    <form className="workspace-toolbar" onSubmit={e => { e.preventDefault(); void load(true); }}>
+      <label>Action<input value={f.action} onChange={e => setF({ ...f, action: e.target.value })} placeholder="order, pickup, team, chip, stock…" /></label>
+      <label>Result<select value={f.outcome} onChange={e => setF({ ...f, outcome: e.target.value })}><option value="">All</option><option value="ok">OK</option><option value="denied">Denied</option><option value="error">Error</option></select></label>
+      <label>From<input type="date" value={f.from} onChange={e => setF({ ...f, from: e.target.value })} /></label>
+      <label>To<input type="date" value={f.to} onChange={e => setF({ ...f, to: e.target.value })} /></label>
+      <button className="button secondary" disabled={busy}>Filter</button>
+      <button type="button" className="button secondary" onClick={() => download("fixihub-activity-log.csv", [["Time", "Person", "Role", "Action", "Entity", "ID", "Before", "After", "Detail", "Result", "IP"],
+        ...rows.map(l => [l.at, l.actor_name, l.actor_role, l.action, l.entity, l.entity_id, JSON.stringify(l.before), JSON.stringify(l.after), l.detail, l.outcome, l.ip])])}><Download size={16} /> CSV</button>
+    </form>
+    {error && <p className="form-error">{error}</p>}
+    <div className="table-scroll"><table className="log-table"><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>What changed</th><th>Result</th></tr></thead>
+      <tbody>{rows.map(l => <tr key={l.id} className={l.outcome}>
+        <td>{myt(l.at)}</td><td>{l.actor_name}<br /><small>{l.actor_role}{l.ip ? ` · ${l.ip}` : ""}</small></td>
+        <td><b>{l.action}</b><br /><small>{l.entity}{l.entity_id ? ` ${l.entity_id.slice(0, 8)}` : ""}</small></td>
+        <td>{change(l)}{l.detail && <><br /><small>{l.detail}</small></>}</td><td>{l.outcome === "ok" ? "✓" : l.outcome.toUpperCase()}</td></tr>)}</tbody></table></div>
+    {more && <button className="button secondary" disabled={busy} onClick={() => void load(false)}>{busy ? "Loading…" : "Load more"}</button>}
+  </div>;
+}
+const short = (v: unknown) => { const s = typeof v === "string" ? v : JSON.stringify(v); return s && s.length > 40 ? s.slice(0, 40) + "…" : s; };

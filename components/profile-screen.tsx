@@ -4,16 +4,17 @@ import { useState } from "react";
 import { useHub } from "./provider";
 import { Avatar, LogoutButton } from "./account-menu";
 import { DeliveryFields, deliveryFromForm } from "./delivery-fields";
+import { SoundSettings } from "./alerts";
 import type { SavedDelivery } from "@/lib/types";
 
 export function ProfileScreen() {
   const h = useHub();
   const [error, setError] = useState("");
   const [addressVersion, setAddressVersion] = useState(0);
-  if (!h.profile) return <div className="page section"><h1>My profile</h1><p>Sign in to manage your contact details and saved address.</p><Link className="button primary" href="/account">Sign in</Link></div>;
+  if (!h.profile) return <div className="page section"><h1>Profile & settings</h1><p>Sign in to manage your contact details and saved address.</p><Link className="button primary" href="/account">Sign in</Link></div>;
   const profile = h.profile;
   return <div className="page section profile-page">
-    <header className="profile-heading"><Avatar profile={profile} /><div><span className="eyebrow">YOUR FIXIHUB ACCOUNT</span><h1>My profile</h1><p>{profile.display_name}</p></div></header>
+    <header className="profile-heading"><Avatar profile={profile} /><div><span className="eyebrow">YOUR FIXIHUB ACCOUNT</span><h1>Profile & settings</h1><p>{profile.display_name}</p></div></header>
     <p className="account-legal">{h.demo ? "Preview account — changes are saved on this browser. Google sign-in is not enabled yet." : "Signed in securely with Google. Your account email comes from Google."}</p>
     {error && <p className="notice error" role="alert">{error}</p>}
     <div className="profile-grid">
@@ -32,6 +33,10 @@ export function ProfileScreen() {
         <nav className="profile-shortcuts" aria-label="Profile shortcuts"><Link href="/orders">My orders →</Link><Link href="/privacy">Privacy Policy →</Link></nav>
         <LogoutButton />
       </section>
+      {h.can("notifications.receive") && <section className="panel" id="alerts">
+        <h2>Alerts & sounds</h2>
+        <SoundSettings />
+      </section>}
       <section className="panel">
         <h2>Contact & saved address</h2>
         <p>{h.backendReady ? "Save your delivery details to fill checkout automatically. Changes here do not alter existing orders." : "Saved delivery addresses will be available when the order database is connected. You do not need to enter an address to sign in."}</p>
