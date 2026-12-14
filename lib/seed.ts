@@ -113,6 +113,8 @@ books.push({
   publication_date: "2026-11-01",
 });
 export const initialData: Data = {
+  announcements: [],
+  allAnnouncements: [],
   books,
   campaigns: [
     {

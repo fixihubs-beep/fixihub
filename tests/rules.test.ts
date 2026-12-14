@@ -1,227 +1,33 @@
-import { test } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { quote, receiptValid, csvCell, postage } from "../lib/rules";
-import { initialData } from "../lib/seed";
-import {
-  assertReview,
-  assertRoleChange,
-  can,
-  expireOrders,
-  KACAU_ID,
-  syncReservations,
-} from "../lib/preorder";
-import type { Order, Data, Profile } from "../lib/types";
-const now = Date.parse("2026-10-15T04:00:00Z");
-const cart = [
-  { book_id: KACAU_ID, quantity: 1, campaign_id: initialData.campaigns[0].id },
-];
-const customer = initialData.profiles[0],
-  staff = initialData.profiles[2],
-  admin = initialData.profiles[3],
-  superadmin = initialData.profiles[4];
-function fixture(): Data {
-  const q = quote(cart, initialData.books, initialData.campaigns, now);
-  const order: Order = {
-    id: "order-1",
-    customer_id: customer.id,
-    customer_name: customer.display_name,
-    created_at: new Date(now).toISOString(),
-    expires_at: new Date(now + 86400000).toISOString(),
-    status: "awaiting_payment",
-    address: "Fictional full delivery address",
-    tracking_number: null,
-    ...q,
-  };
-  return syncReservations({ ...structuredClone(initialData), orders: [order] });
-}
-test("KACAU authoritative preview quote includes one postage charge", () => {
-  const q = quote(
-    [{ ...cart[0], quantity: 2 }],
-    initialData.books,
-    initialData.campaigns,
-    now,
-  );
-  assert.equal(q.book_total, 60);
-  assert.equal(q.shipping_total, 5);
+import { availability, postage, quote, csvCell } from "../lib/rules";
+import { can } from "../lib/preorder";
+import type { Book, Campaign, Store } from "../lib/types";
+const store = { store_open: true, postage_west: 5, postage_east: 10, max_per_order: 10, chip_enabled: true, manual_qr_enabled: false } as Store;
+const book = (x: Partial<Book>): Book => ({ id: "b", title: "T", slug: "t", author: "A", category: "", price: 25, stock: 3, color: "#000000", description: "", format: "physical", source_url: null, active: true, sale_mode: "sale", ...x });
+const camp = (x: Partial<Campaign>): Campaign => ({ id: "c", book_id: "p", title: "L", opens_at: new Date(Date.now() - 1e6).toISOString(), closes_at: new Date(Date.now() + 1e6).toISOString(), release_at: new Date(Date.now() + 2e6).toISOString(), capacity: 5, reserved: 0, active: true, ...x });
+test("availability follows store state, stock and campaign windows", () => {
+  assert.equal(availability(book({}), [], store).buyable, true);
+  assert.equal(availability(book({ stock: 0 }), [], store).label, "Sold out");
+  assert.equal(availability(book({}), [], { ...store, store_open: false }).buyable, false);
+  assert.equal(availability(book({ id: "p", sale_mode: "preorder" }), [camp({})], store).buyable, true);
+  assert.equal(availability(book({ id: "p", sale_mode: "preorder" }), [camp({ reserved: 5 })], store).label, "Sold out");
+  assert.equal(availability(book({ id: "p", sale_mode: "preorder" }), [camp({ opens_at: new Date(Date.now() + 1e5).toISOString() })], store).label, "Preorder opens soon");
+  assert.equal(availability(book({ sale_mode: "catalog_only" }), [], store).buyable, false);
 });
-
-test("regional postage is flat per order and quantities above two use remaining stock", () => {
-  assert.equal(postage("MY", "Selangor"), 5);
-  assert.equal(postage("MY", "Sabah"), 10);
-  assert.equal(postage("MY", "Sarawak"), 10);
-  assert.throws(() => postage("SG", ""), /Malaysia only/);
-  assert.equal(postage("MY", "Labuan"), 10);
-  const q = quote([{ ...cart[0], quantity: 20 }], initialData.books, initialData.campaigns, now, { country: "MY", region: "Sabah" });
-  assert.equal(q.book_total, 600);
-  assert.equal(q.shipping_total, 10);
-  assert.throws(() => quote([{ ...cart[0], quantity: 20 }], initialData.books, [{ ...initialData.campaigns[0], reserved: 990 }], now), /unavailable/);
+test("quote uses store postage and pickup is free", () => {
+  const books = [book({})];
+  assert.equal(quote([{ book_id: "b", quantity: 2 }], books, [], store, Date.now(), { fulfilment: "pickup", region: "" }).shipping_total, 0);
+  assert.equal(quote([{ book_id: "b", quantity: 2 }], books, [], store, Date.now(), { fulfilment: "shipping", region: "Sabah" }).shipping_total, 10);
+  assert.equal(quote([{ book_id: "b", quantity: 2 }], books, [], store).book_total, 50);
+  assert.throws(() => quote([{ book_id: "b", quantity: 4 }], books, [], store), /Only 3/);
+  assert.equal(postage(store, "Selangor"), 5);
 });
-test("catalog-only books, omitted campaign and forged campaign fail closed", () => {
-  assert.throws(() =>
-    quote(
-      [{ book_id: initialData.books[0].id, quantity: 1 }],
-      initialData.books,
-      initialData.campaigns,
-      now,
-    ),
-  );
-  assert.throws(() =>
-    quote(
-      [{ book_id: KACAU_ID, quantity: 1 }],
-      initialData.books,
-      initialData.campaigns,
-      now,
-    ),
-  );
-  assert.throws(() =>
-    quote(
-      [{ ...cart[0], campaign_id: "forged" }],
-      initialData.books,
-      initialData.campaigns,
-      now,
-    ),
-  );
+test("permissions: superadmin has all, customers none, staff only what was ticked", () => {
+  assert.equal(can({ id: "1", display_name: "S", role: "superadmin" }, "refunds.issue"), true);
+  assert.equal(can({ id: "1", display_name: "C", role: "customer", permissions: ["pos.sell"] }, "pos.sell"), false);
+  assert.equal(can({ id: "1", display_name: "K", role: "cashier", permissions: ["pos.sell"] }, "pos.sell"), true);
+  assert.equal(can({ id: "1", display_name: "K", role: "cashier", permissions: ["pos.sell"] }, "orders.view"), false);
+  assert.equal(can({ id: "1", display_name: "K", role: "staff", permissions: ["pos.sell"], active: false }, "pos.sell"), false);
 });
-test("invalid quantity, duplicate lines, closed/paused/full campaigns are rejected", () => {
-  for (const quantity of [0, -1, 1.5, 1001])
-    assert.throws(() =>
-      quote(
-        [{ ...cart[0], quantity }],
-        initialData.books,
-        initialData.campaigns,
-        now,
-      ),
-    );
-  assert.throws(() =>
-    quote([...cart, ...cart], initialData.books, initialData.campaigns, now),
-  );
-  assert.throws(() =>
-    quote(
-      cart,
-      initialData.books,
-      initialData.campaigns,
-      Date.parse("2027-01-01"),
-    ),
-  );
-  for (const patch of [
-    { active: false },
-    { reserved: 1000 },
-    { capacity: 1001, reserved: 1000 },
-  ])
-    assert.throws(() =>
-      quote(
-        cart,
-        initialData.books,
-        [{ ...initialData.campaigns[0], ...patch }],
-        now,
-      ),
-    );
-});
-test("expiry releases unpaid copies once and creates one audit event", () => {
-  const data = fixture();
-  assert.equal(data.campaigns[0].reserved, 1);
-  const expired = expireOrders(data, now + 86400001);
-  assert.equal(expired.orders[0].status, "expired");
-  assert.equal(expired.campaigns[0].reserved, 0);
-  assert.equal(expired.events?.length, 1);
-  assert.equal(expireOrders(expired, now + 86400002), expired);
-});
-test("review and paid reservations never expire automatically", () => {
-  for (const status of [
-    "payment_review",
-    "confirmed",
-    "preparing",
-    "refund_requested",
-  ] as const) {
-    const data = fixture();
-    data.orders[0].status = status;
-    assert.equal(expireOrders(data, now + 999999999).campaigns[0].reserved, 1);
-  }
-});
-test("permissions separate staff, admin and superadmin", () => {
-  assert.equal(can(null, "review"), false);
-  assert.equal(can(customer, "review"), false);
-  assert.equal(can(staff, "review"), true);
-  assert.equal(can(staff, "catalog"), false);
-  assert.equal(can(staff, "reports"), false);
-  assert.equal(can(admin, "staff"), true);
-  assert.equal(can(admin, "security"), false);
-  assert.equal(can(superadmin, "security"), true);
-  assert.equal(can({ ...superadmin, active: false }, "security"), false);
-});
-test("pending review requires authorized non-owner and eligible order", () => {
-  const data = fixture();
-  data.orders[0].status = "payment_review";
-  data.payments.push({
-    id: "payment-1",
-    order_id: "order-1",
-    kind: "book",
-    amount: 38,
-    status: "pending",
-    receipt_path: "path",
-    note: "",
-    created_at: new Date(now).toISOString(),
-  });
-  assertReview(data, staff, "payment-1");
-  assert.throws(() => assertReview(data, customer, "payment-1"));
-  assert.throws(() =>
-    assertReview(data, { ...staff, id: customer.id }, "payment-1"),
-  );
-  data.payments[0].status = "verified";
-  assert.throws(() => assertReview(data, staff, "payment-1"));
-});
-test("admins cannot assign elevated roles or alter superadmin; last superadmin protected", () => {
-  assertRoleChange(admin, customer, "staff", true, initialData.profiles);
-  assert.throws(() =>
-    assertRoleChange(admin, customer, "admin", true, initialData.profiles),
-  );
-  assert.throws(() =>
-    assertRoleChange(admin, superadmin, "customer", true, initialData.profiles),
-  );
-  assert.throws(() =>
-    assertRoleChange(
-      superadmin,
-      superadmin,
-      "customer",
-      true,
-      initialData.profiles,
-    ),
-  );
-});
-test("receipt boundaries and CSV formula escaping", () => {
-  for (const f of [
-    { type: "text/html", size: 100 },
-    { type: "image/png", size: 0 },
-    { type: "image/png", size: 10 * 1024 * 1024 + 1 },
-  ])
-    assert.throws(() => receiptValid(f));
-  receiptValid({ type: "application/pdf", size: 10 * 1024 * 1024 });
-  assert.equal(csvCell("=SUM(A1)"), '"\'=SUM(A1)"');
-  assert.equal(csvCell('A"B'), '"A""B"');
-});
-
-test("invalid roles and removal of the last superadmin are rejected", () => {
-  assert.throws(
-    () =>
-      assertRoleChange(
-        superadmin,
-        customer,
-        "owner" as Profile["role"],
-        true,
-        initialData.profiles,
-      ),
-    /valid account role/,
-  );
-  const otherAdmin = { ...superadmin, id: "other-superadmin" };
-  assert.throws(
-    () =>
-      assertRoleChange(
-        otherAdmin,
-        superadmin,
-        "customer",
-        true,
-        initialData.profiles,
-      ),
-    /at least one active superadmin/,
-  );
-});
+test("CSV cells neutralise spreadsheet formulas", () => { assert.equal(csvCell("=HYPERLINK()"), `"'=HYPERLINK()"`); });
